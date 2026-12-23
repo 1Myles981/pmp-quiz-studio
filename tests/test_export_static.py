@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -68,7 +69,12 @@ def test_export_static_strips_personal_data_and_rewrites_urls(tmp_path):
     assert (out_dir / ".nojekyll").is_file()
     index_html = (out_dir / "index.html").read_text(encoding="utf-8")
     assert "window.PMP_STATIC_MODE = true;" in index_html
-    assert 'href="./styles.css"' in index_html
-    assert 'src="./app.js"' in index_html
+    for name, attr in (("styles.css", "href"), ("app.js", "src")):
+        digest = hashlib.sha256((out_dir / name).read_bytes()).hexdigest()[:8]
+        assert f'{attr}="./{name}?v={digest}"' in index_html
+    assert 'id="sync-build"' in index_html
+    js = (out_dir / "app.js").read_text(encoding="utf-8")
+    for path in ("data/bank.json", "cloud_sync.json"):
+        assert f"fetch('./{path}', {{ cache: 'no-store' }})" in js
     manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
     assert manifest["start_url"] == "./"

@@ -7,6 +7,7 @@
   'use strict';
 
   const IS_STATIC = !!window.PMP_STATIC_MODE;
+  const build = document.currentScript?.src && new URL(document.currentScript.src).searchParams.get('v');
   const STATIC_USERS_KEY = 'pmp_studio_v1::users';
   const STATIC_ACTIVE_USER_KEY = 'pmp_active_user_id';
   const STATIC_USER_PREFIX = 'pmp_studio_v1::user::';
@@ -14,10 +15,8 @@
   let staticBankPromise = null;
   let cloudConfigPromise = null;
   let cloudPushTimer = null;
-  let pendingPushSnapshot = null;
-  let pendingPushUid = null;
-  let cloudPullInFlight = false;
-  let lastAutoPullAt = 0;
+  const syncQueues = new Map();
+  let syncSession = 0;
 
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
   const AI_PRESETS = {
@@ -126,11 +125,9 @@
 
   // ==================== Static Mode Storage (Per-User Isolation) ====================
   function sanitizeUserId(raw) {
-    const cleaned = String(raw ?? '')
-      .trim()
-      .replace(/[\\/:*?"<>|#&%\s]+/g, '_')
-      .replace(/^_+|_+$/g, '')
-      .slice(0, 32);
+    // IDs are storage keys and JSON strings, not filenames. Keep distinct IDs
+    // distinct and drop a lone surrogate if maxlength cuts through an emoji.
+    const cleaned = String(raw ?? '').trim().slice(0, 32).replace(/[\uD800-\uDFFF]/gu, '').trim();
     return cleaned || 'default';
   }
 
@@ -232,10 +229,11 @@
         .catch(() => null);
     }
     state.cloudConfig = await cloudConfigPromise;
+    if (!state.cloudConfig) cloudConfigPromise = null;
     return state.cloudConfig;
   }
 
-  async function callSupabaseRpc(fnName, payload, { keepalive = false } = {}) {
+  async function callSupabaseRpc(fnName, payload) {
     const cfg = state.cloudConfig || (await loadCloudConfig());
     if (!cfg) throw new Error('云同步服务未配置');
     const res = await fetch(`${cfg.url.replace(/\/+$/, '')}/rest/v1/rpc/${fnName}`, {
@@ -245,10 +243,10 @@
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
-      keepalive,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.message || data.error || `云同步请求失败 (${res.status})`);
+    if (data?.ok !== true) throw new Error(data?.error || '云同步响应异常');
     return data;
   }
 
@@ -260,6 +258,7 @@
       exams: Array.isArray(raw.exams) ? raw.exams : [],
       next_exam_id: Number.isInteger(raw.next_exam_id) && raw.next_exam_id > 0 ? raw.next_exam_id : 1,
       client_updated_at: Number.isFinite(Number(raw.client_updated_at)) ? Number(raw.client_updated_at) : 0,
+      reset_id: typeof raw.reset_id === 'string' ? raw.reset_id : '',
     };
   }
 
@@ -276,6 +275,7 @@
     const detail = $('cloud-sync-detail');
     const disBtn = $('btn-cloud-disconnect');
     const pin = getSavedPin();
+    $('btn-reset-user-data').textContent = pin ? '清空本 ID 数据（含云端）' : '仅清空本设备数据';
 
     if (state.cloudStatus === 'synced') {
       badge.className = 'chip is-success';
@@ -291,6 +291,7 @@
       badge.className = 'chip is-danger';
       badge.textContent = '同步异常';
       detail.textContent = state.cloudError || '请检查网络或口令';
+      if (pin && readUserStore()._pending) detail.textContent += '（本地更改待上传，联网后自动重试）';
       disBtn.hidden = !pin;
     } else {
       badge.className = 'chip';
@@ -300,145 +301,120 @@
     }
   }
 
-  async function pushCloudNow(storeSnapshot, uid = state.userId, { keepalive = false } = {}) {
-    if (!IS_STATIC || !state.cloudConfig) return false;
-    const pin = getSavedPin(uid);
-    if (!pin) return false;
-    clearTimeout(cloudPushTimer);
-    cloudPushTimer = null;
-    pendingPushSnapshot = null;
-    pendingPushUid = null;
-    state.cloudStatus = 'syncing';
-    updateUserPill();
+  // Serialize requests per profile. Read the latest durable snapshot when a job starts.
+  function syncProgress(uid, pin, interactive = false) {
+    if (!IS_STATIC || !pin) return Promise.resolve(false);
+    const session = syncSession;
+    const previous = syncQueues.get(uid) || Promise.resolve();
+    const job = previous.then(() => syncOnce(uid, pin, interactive, session));
+    syncQueues.set(uid, job);
+    return job.finally(() => {
+      if (syncQueues.get(uid) === job) syncQueues.delete(uid);
+    });
+  }
+
+  async function syncOnce(uid, pin, interactive, session) {
+    const key = userStorageKey(uid);
+    const savedPin = getSavedPin(uid);
+    if (!interactive && savedPin !== pin) return false;
     try {
-      const res = await callSupabaseRpc(
-        'sync_save',
-        {
-          p_user_id: uid,
-          p_pin: pin,
-          p_payload: storeSnapshot,
-        },
-        { keepalive }
-      );
-      if (!res.ok) {
-        state.cloudStatus = 'error';
-        state.cloudError = res.error || '保存失败';
+      const before = localStorage.getItem(key);
+      const local = readUserStore(uid);
+      // After a switch, only finish queued writes for the original saved profile.
+      const cancelled = () => session !== syncSession && (interactive || !local._pending);
+      const changed = () => cancelled() || savedPin !== getSavedPin(uid) || before !== localStorage.getItem(key);
+      if (cancelled()) return false;
+      if (session === syncSession) {
+        state.cloudStatus = 'syncing';
+        state.cloudError = '';
         updateUserPill();
-        return false;
       }
+      const auth = { p_user_id: uid, p_pin: pin };
+      const res = await callSupabaseRpc('sync_load', auth);
+      if (changed()) return false;
+      if (typeof res.exists !== 'boolean' || (res.exists && (!res.payload || typeof res.payload !== 'object'))) {
+        throw new Error('云端档案格式异常，已暂停同步');
+      }
+
+      const remote = normalizeStorePayload(res.payload);
+      // A clock cannot establish whether this device edited an old copy. Only
+      // explicit local changes may upload, and a reset invalidates earlier edits.
+      const resetting = local._pending === 'reset';
+      const obsolete = res.exists && remote.reset_id !== local.reset_id && local._pending === 'edit';
+      const alreadyCleared = resetting && remote.reset_id === local.reset_id && !hasStoreData(local);
+      const upload = !res.exists || (local._pending && !obsolete && !alreadyCleared);
+      let next = remote;
+      if (upload) {
+        next = normalizeStorePayload(local);
+        if (local._pending === 'import') next.reset_id = remote.reset_id;
+        const payload = resetting ? { ...next, reset_from: remote.reset_id } : next;
+        await callSupabaseRpc('sync_save', { ...auth, p_payload: payload });
+        if (changed()) return false;
+        if (resetting) {
+          const check = await callSupabaseRpc('sync_load', auth);
+          if (changed()) return false;
+          if (!check.exists || check.payload?.reset_id !== next.reset_id ||
+              (!hasStoreData(next) && hasStoreData(check.payload))) {
+            throw new Error('云端未确认清空');
+          }
+        }
+      }
+      const switched = uid !== state.userId;
+      if (interactive) setSavedPin(pin, uid);
+      const updated = JSON.stringify(next);
+      if (updated !== before) localStorage.setItem(key, updated);
+      if (session !== syncSession) return true;
+      if (switched) activateStaticUser(uid);
       state.cloudStatus = 'synced';
       state.cloudLastAt = timeNowShort();
       state.cloudError = '';
       updateUserPill();
+      if (!switched && !upload && before !== updated) refreshProgressView(next);
+      if (obsolete) toast('其他设备已清空记录，已丢弃清空前的待上传进度', 'info');
+      else if (interactive) toast(hasStoreData(next) ? '进度同步成功' : '已同步，当前记录为空', 'success');
       return true;
     } catch (err) {
-      state.cloudStatus = 'error';
-      state.cloudError = err.message || '网络异常';
-      updateUserPill();
-      return false;
-    }
-  }
-
-  function scheduleCloudPush(storeSnapshot, uid = state.userId) {
-    if (!IS_STATIC || !state.cloudConfig) return;
-    const pin = getSavedPin(uid);
-    if (!pin) return;
-    clearTimeout(cloudPushTimer);
-    pendingPushSnapshot = storeSnapshot;
-    pendingPushUid = uid;
-    state.cloudStatus = 'syncing';
-    updateUserPill();
-    cloudPushTimer = setTimeout(() => {
-      const snap = pendingPushSnapshot;
-      const targetUid = pendingPushUid;
-      cloudPushTimer = null;
-      pendingPushSnapshot = null;
-      pendingPushUid = null;
-      if (snap && targetUid) pushCloudNow(snap, targetUid);
-    }, 600);
-  }
-
-  function flushPendingCloudPush() {
-    if (cloudPushTimer && pendingPushSnapshot && pendingPushUid) {
-      pushCloudNow(pendingPushSnapshot, pendingPushUid, { keepalive: true });
-    }
-  }
-
-  async function pullCloudProgress(uid, pin, { interactive = false } = {}) {
-    if (cloudPullInFlight && !interactive) return false;
-    cloudPullInFlight = true;
-    lastAutoPullAt = Date.now();
-    state.cloudStatus = 'syncing';
-    state.cloudError = '';
-    updateUserPill();
-    try {
-      const res = await callSupabaseRpc('sync_load', { p_user_id: uid, p_pin: pin });
-      if (!res.ok) {
-        state.cloudStatus = 'error';
-        state.cloudError = res.error || '同步口令错误';
-        updateUserPill();
-        if (interactive) toast(state.cloudError, 'error');
-        return false;
-      }
-      const localStore = readUserStore(uid);
-      const localTime = Number(localStore.client_updated_at) || 0;
-
-      if (res.exists) {
-        const cloudStore = normalizeStorePayload(res.payload);
-        const cloudServerTime = res.updated_at ? Date.parse(res.updated_at) || 0 : 0;
-        const cloudTime = Math.max(Number(cloudStore.client_updated_at) || 0, cloudServerTime);
-        const cloudHasData = hasStoreData(cloudStore);
-        const localHasData = hasStoreData(localStore);
-
-        // If cloud record is newer (or equally fresh — including an intentional Reset!), always honor cloud.
-        // Only push local up if local strictly has a newer client_updated_at timestamp (offline edit / un-synced change).
-        if (cloudTime >= localTime && (cloudHasData || !localHasData || cloudTime > 0)) {
-          cloudStore.client_updated_at = cloudTime;
-          localStorage.setItem(userStorageKey(uid), JSON.stringify(cloudStore));
-          saveKnownUser(uid);
-          state.cloudStatus = 'synced';
-          state.cloudLastAt = timeNowShort();
-          setSavedPin(pin, uid);
-          updateUserPill();
-          if (state.view === 'dashboard') loadDashboard();
-          else if (state.view === 'wrongbook') loadWrongbook();
-          if (interactive) toast(cloudHasData ? '已从云端同步最新进度' : '已同步（当前云端记录为空）', 'success');
-          return true;
-        }
-      }
-
-      // Either new cloud profile or local has strictly newer edits -> push local up.
-      const savePayload = { ...localStore, client_updated_at: localTime || Date.now() };
-      const saveRes = await callSupabaseRpc('sync_save', {
-        p_user_id: uid,
-        p_pin: pin,
-        p_payload: savePayload,
-      });
-      if (!saveRes.ok) {
-        state.cloudStatus = 'error';
-        state.cloudError = saveRes.error || '创建云端档案失败';
-        updateUserPill();
-        if (interactive) toast(state.cloudError, 'error');
-        return false;
-      }
-      localStorage.setItem(userStorageKey(uid), JSON.stringify(savePayload));
-      setSavedPin(pin, uid);
-      state.cloudStatus = 'synced';
-      state.cloudLastAt = timeNowShort();
-      updateUserPill();
-      if (interactive) {
-        toast(hasStoreData(savePayload) ? '已开启云同步并上传当前进度' : '已创建云端档案并开启自动同步', 'success');
-      }
-      return true;
-    } catch (err) {
+      if (session !== syncSession) return false;
       state.cloudStatus = 'error';
       state.cloudError = err.message || '连接云端失败';
       updateUserPill();
-      if (interactive) toast(`云同步失败：${state.cloudError}`, 'error');
+      if (interactive) toast('云同步失败：' + state.cloudError, 'error');
       return false;
-    } finally {
-      cloudPullInFlight = false;
     }
+  }
+
+  function syncCurrentUser() {
+    clearTimeout(cloudPushTimer);
+    cloudPushTimer = null;
+    return syncProgress(state.userId, getSavedPin());
+  }
+
+  function scheduleCloudPush() {
+    clearTimeout(cloudPushTimer);
+    state.cloudStatus = 'syncing';
+    updateUserPill();
+    cloudPushTimer = setTimeout(syncCurrentUser, 600);
+  }
+
+  function refreshProgressView(store) {
+    if (state.view === 'study' && (state.examReport || state.mode !== 'practice')) {
+      cancelStudyTimers();
+      switchView('dashboard');
+      return;
+    }
+    loadDashboard();
+    if (state.view === 'wrongbook') loadWrongbook();
+    if (state.view !== 'study') return;
+    state.questions = state.questions.map(q => {
+      const next = mergeStaticQuestion(q, store);
+      if (!next.stats.total_attempts || q.stats?.last_practiced_at !== next.stats.last_practiced_at) {
+        delete state.practiceResults[q.id];
+      }
+      return next;
+    });
+    if (!hasStoreData(store)) state.multiSelections = {};
+    renderCurrentQuestion();
+    renderAnswerSheet();
   }
 
   function userStorageKey(uid = state.userId) {
@@ -446,24 +422,31 @@
   }
 
   function emptyUserStore() {
-    return { stats: {}, meta: {}, exams: [], next_exam_id: 1, client_updated_at: 0 };
+    return { stats: {}, meta: {}, exams: [], next_exam_id: 1, client_updated_at: 0, reset_id: '' };
   }
 
   function readUserStore(uid = state.userId) {
     try {
       const raw = JSON.parse(localStorage.getItem(userStorageKey(uid)) || 'null');
-      return normalizeStorePayload(raw);
+      const store = normalizeStorePayload(raw);
+      if (raw?._pending) store._pending = raw._pending;
+      return store;
     } catch {
       return emptyUserStore();
     }
   }
 
-  function writeUserStore(store, uid = state.userId, { skipCloud = false } = {}) {
-    const stamped = { ...store, client_updated_at: Date.now() };
-    localStorage.setItem(userStorageKey(uid), JSON.stringify(stamped));
-    saveKnownUser(uid);
-    if (!skipCloud) scheduleCloudPush(stamped, uid);
-    return stamped;
+  function writeUserStore(store, action = 'edit') {
+    const next = { ...normalizeStorePayload(store), client_updated_at: Date.now() };
+    const bound = !!getSavedPin();
+    if (bound) {
+      // Keep the intent and payload in the same atomic localStorage write.
+      next._pending = action === 'edit' ? store._pending || 'edit' : action;
+      if (action === 'reset') next.reset_id = crypto.randomUUID();
+    }
+    localStorage.setItem(userStorageKey(), JSON.stringify(next));
+    saveKnownUser(state.userId);
+    if (bound && action === 'edit') scheduleCloudPush();
   }
 
   async function getStaticBank() {
@@ -471,6 +454,9 @@
       staticBankPromise = fetch('./data/bank.json', { cache: 'no-store' }).then(async (res) => {
         if (!res.ok) throw new Error(`题库加载失败 (${res.status})`);
         return res.json();
+      }).catch(err => {
+        staticBankPromise = null;
+        throw err;
       });
     }
     return staticBankPromise;
@@ -550,7 +536,9 @@
       };
     }
 
+    const uid = state.userId;
     const bank = await getStaticBank();
+    if (uid !== state.userId) throw new Error('用户已切换');
     const store = readUserStore();
 
     if (path === '/api/papers' && method === 'GET') {
@@ -789,6 +777,7 @@
   }
 
   function openUserModal() {
+    if ($('sync-build')) $('sync-build').textContent = build || '';
     $('user-id-input').value = state.userId;
     $('user-pin-input').value = getSavedPin();
     const base = window.location.href.split('?')[0].split('#')[0];
@@ -804,8 +793,17 @@
     openModal('modal-user');
   }
 
-  function switchStaticUser(rawId) {
-    const next = sanitizeUserId(rawId);
+  function cancelStudyTimers() {
+    clearTimeout(state.noteSaveTimer);
+    state.noteSaveTimer = null;
+    clearTimeout(examSyncTimer);
+    stopExamTimer();
+  }
+
+  function activateStaticUser(next) {
+    if (cloudPushTimer) syncCurrentUser();
+    syncSession++;
+    cancelStudyTimers();
     state.userId = next;
     localStorage.setItem(STATIC_ACTIVE_USER_KEY, next);
     saveKnownUser(next);
@@ -817,12 +815,44 @@
     url.searchParams.set('u', next);
     window.history.replaceState({}, '', url.toString());
     closeModal('modal-user');
-    toast(`已切换到用户：${next}`, 'success');
-    if (getSavedPin(next)) {
-      pullCloudProgress(next, getSavedPin(next), { interactive: false });
+    switchView('dashboard');
+  }
+
+  function switchStaticUser(rawId) {
+    const next = sanitizeUserId(rawId);
+    activateStaticUser(next);
+    toast('已切换到用户：' + next, 'success');
+    syncCurrentUser();
+  }
+
+  async function replaceProgress(store, action) {
+    const uid = state.userId;
+    const pin = getSavedPin(uid);
+    if ($('user-id-input').value !== uid || $('user-pin-input').value.trim() !== pin) {
+      return toast('请先切换到目标 ID，并确认同步口令', 'error');
     }
-    if (state.view === 'wrongbook') loadWrongbook();
-    else switchView('dashboard');
+    const reset = action === 'reset';
+    const verb = reset ? '清空' : '用导入的数据覆盖';
+    const scope = pin ? '本设备及云端' : '仅本设备';
+    if (!confirm('确定' + verb + '用户「' + uid + '」的全部进度（' + scope + '）吗？')) return;
+    const btn = $(reset ? 'btn-reset-user-data' : 'btn-import-sync-code');
+    btn.disabled = true;
+    try {
+      writeUserStore(store, action);
+      cancelStudyTimers();
+      switchView('dashboard');
+      const ok = !pin || await syncCurrentUser();
+      if (state.userId !== uid) return;
+      const done = reset ? '已清空' : '已导入';
+      if (ok) {
+        closeModal('modal-user');
+        toast(scope + done, 'success');
+      } else {
+        toast('本地' + done + '，云端尚未确认，请检查网络和口令', 'error');
+      }
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   async function api(url, opts = {}) {
@@ -1996,7 +2026,7 @@
     $('note-save-state').textContent = '保存中...';
     clearTimeout(state.noteSaveTimer);
     const val = $('q-note-input').value;
-    state.noteSaveTimer = setTimeout(async () => {
+    const save = async () => {
       try {
         const res = await api(`/api/questions/${q.id}`, {
           method: 'PATCH',
@@ -2007,7 +2037,9 @@
       } catch {
         $('note-save-state').textContent = '保存失败';
       }
-    }, 500);
+    };
+    if (IS_STATIC) save();
+    else state.noteSaveTimer = setTimeout(save, 500);
   }
 
   async function toggleQuestionFlag() {
@@ -2552,7 +2584,10 @@
     qsa('.nav-tab').forEach((btn) => btn.addEventListener('click', () => switchView(btn.dataset.view)));
     $('btn-go-import').addEventListener('click', () => switchView('import'));
     $('btn-empty-import').addEventListener('click', () => switchView('import'));
-    $('btn-refresh-dashboard').addEventListener('click', loadDashboard);
+    $('btn-refresh-dashboard').addEventListener('click', () => {
+      loadDashboard();
+      if (IS_STATIC) syncCurrentUser();
+    });
     $('stat-wrong-card').addEventListener('click', () => {
       state.wbTab = 'wrong';
       qsa('[data-wb-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.wbTab === 'wrong'));
@@ -2579,27 +2614,19 @@
     });
     $('btn-user-profile').addEventListener('click', openUserModal);
     $('btn-switch-user').addEventListener('click', () => switchStaticUser($('user-id-input').value));
+    $('user-id-input').addEventListener('input', () => {
+      $('user-pin-input').value = $('user-id-input').value === state.userId ? getSavedPin() : '';
+    });
     $('btn-cloud-connect').addEventListener('click', async () => {
       const uid = sanitizeUserId($('user-id-input').value);
       const pin = $('user-pin-input').value.trim();
       if (pin.length < 4 || pin.length > 32) {
         return toast('同步口令长度需为 4~32 位', 'error');
       }
-      if (uid !== state.userId) {
-        state.userId = uid;
-        localStorage.setItem(STATIC_ACTIVE_USER_KEY, uid);
-        saveKnownUser(uid);
-        const url = new URL(window.location.href);
-        url.searchParams.set('u', uid);
-        window.history.replaceState({}, '', url.toString());
-        const base = window.location.href.split('?')[0].split('#')[0];
-        $('user-share-url').textContent = `${base}?u=${encodeURIComponent(uid)}`;
-      }
-      await loadCloudConfig();
-      const ok = await pullCloudProgress(uid, pin, { interactive: true });
-      if (ok && state.view === 'dashboard') loadDashboard();
+      await syncProgress(uid, pin, true);
     });
     $('btn-cloud-disconnect').addEventListener('click', () => {
+      syncSession++;
       clearTimeout(cloudPushTimer);
       cloudPushTimer = null;
       setSavedPin('', state.userId);
@@ -2618,15 +2645,15 @@
       copyText($('user-share-url').textContent, '已复制专属用户链接')
     );
     $('btn-export-sync-code').addEventListener('click', () => {
-      const payload = { version: 1, userId: state.userId, exportedAt: new Date().toISOString(), data: readUserStore() };
+      const payload = { version: 1, userId: state.userId, exportedAt: new Date().toISOString(), data: normalizeStorePayload(readUserStore()) };
       copyText(encodeSyncPayload(payload), '已复制进度同步码，可到其他设备粘贴导入');
     });
     $('btn-export-sync-file').addEventListener('click', () => {
-      const payload = { version: 1, userId: state.userId, exportedAt: new Date().toISOString(), data: readUserStore() };
+      const payload = { version: 1, userId: state.userId, exportedAt: new Date().toISOString(), data: normalizeStorePayload(readUserStore()) };
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `pmp-progress-${state.userId}.json`;
+      a.download = `pmp-progress-${state.userId.replace(/[\\/:*?"<>|]/g, '_')}.json`;
       a.click();
       URL.revokeObjectURL(a.href);
       toast('已下载进度备份文件', 'success');
@@ -2634,14 +2661,7 @@
     $('btn-import-sync-code').addEventListener('click', async () => {
       try {
         const nextStore = decodeSyncPayload($('import-sync-textarea').value);
-        if (!confirm(`确定用导入的数据覆盖用户「${state.userId}」当前的进度吗？`)) return;
-        const stamped = writeUserStore(nextStore, state.userId, { skipCloud: true });
-        const hasCloud = Boolean(state.cloudConfig && getSavedPin());
-        const synced = hasCloud ? await pushCloudNow(stamped, state.userId) : true;
-        closeModal('modal-user');
-        toast(hasCloud && !synced ? '本地已导入，但云端同步失败' : '进度导入成功！', hasCloud && !synced ? 'error' : 'success');
-        if (state.view === 'wrongbook') loadWrongbook();
-        else switchView('dashboard');
+        await replaceProgress(nextStore, 'import');
       } catch (err) {
         toast(`导入失败：${err.message}`, 'error');
       }
@@ -2659,28 +2679,10 @@
       e.target.value = '';
     });
     $('btn-reset-user-data').addEventListener('click', async () => {
-      const hasCloud = Boolean(state.cloudConfig && getSavedPin());
-      const tip = hasCloud
-        ? `确定清空用户「${state.userId}」在本设备及云端的全部错题、收藏、笔记与模考记录吗？`
-        : `确定清空用户「${state.userId}」在本设备的全部错题、收藏、笔记与模考记录吗？`;
-      if (!confirm(tip)) return;
-      const btn = $('btn-reset-user-data');
-      btn.disabled = true;
       try {
-        const empty = writeUserStore(emptyUserStore(), state.userId, { skipCloud: true });
-        let synced = true;
-        if (hasCloud) {
-          synced = await pushCloudNow(empty, state.userId, { keepalive: true });
-        }
-        closeModal('modal-user');
-        toast(
-          hasCloud && !synced ? '本地已清空，但云端清空失败，请检查网络后重试' : hasCloud ? '已清空本设备及云端数据' : '已清空当前用户数据',
-          hasCloud && !synced ? 'error' : 'success'
-        );
-        if (state.view === 'wrongbook') loadWrongbook();
-        else switchView('dashboard');
-      } finally {
-        btn.disabled = false;
+        await replaceProgress(emptyUserStore(), 'reset');
+      } catch (err) {
+        toast('清空失败：' + err.message, 'error');
       }
     });
     $('setting-default-ai').addEventListener('change', (e) => {
@@ -3078,25 +3080,30 @@
     loadHealth();
     loadDashboard();
     if (IS_STATIC) {
-      const cfg = await loadCloudConfig();
-      const savedPin = getSavedPin();
-      if (cfg && savedPin) {
-        pullCloudProgress(state.userId, savedPin, { interactive: false });
-      } else if (cfg && !savedPin) {
-        setTimeout(() => toast('提示：点击右上角用户 ID 设置 4 位以上「同步口令」，即可手机电脑自动同步', 'info', 4600), 700);
-      }
       const maybeAutoPull = () => {
-        if (!state.cloudConfig || cloudPushTimer || state.mode === 'exam') return;
-        if (Date.now() - lastAutoPullAt < 3000) return;
-        const pin = getSavedPin();
-        if (pin) pullCloudProgress(state.userId, pin, { interactive: false });
+        if (!getSavedPin() || cloudPushTimer || syncQueues.has(state.userId)) return;
+        if (state.view === 'study' && state.mode === 'exam' && !state.examReport && !readUserStore()._pending) return;
+        syncCurrentUser();
+      };
+      const flush = () => {
+        if (cloudPushTimer) syncCurrentUser();
       };
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') maybeAutoPull();
-        else flushPendingCloudPush();
+        else flush();
       });
       window.addEventListener('focus', maybeAutoPull);
-      window.addEventListener('pagehide', flushPendingCloudPush);
+      window.addEventListener('online', maybeAutoPull);
+      window.addEventListener('pageshow', maybeAutoPull);
+      window.addEventListener('pagehide', flush);
+      setInterval(() => {
+        if (document.visibilityState === 'visible') maybeAutoPull();
+      }, 30000);
+      if (getSavedPin()) {
+        await syncCurrentUser();
+      } else if (await loadCloudConfig() && !getSavedPin()) {
+        toast('点击右上角用户 ID 设置同步口令，即可在手机和电脑间同步', 'info', 4600);
+      }
     }
   }
 

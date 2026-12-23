@@ -618,7 +618,7 @@
   <div class="modal-backdrop" id="modal-user" hidden>
     <div class="modal">
       <div class="modal-head">
-        <h3>用户 ID 与进度同步</h3>
+        <h3>用户 ID 与进度同步 <small class="muted-text" id="sync-build"></small></h3>
         <button class="icon-btn" data-close-modal="modal-user" type="button" aria-label="关闭">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
@@ -642,10 +642,10 @@
 
         <div class="setting-block" id="cloud-sync-block">
           <div class="setting-label-row">
-            <strong>云端自动实时同步（推荐）</strong>
+            <strong>云端自动同步</strong>
             <span class="chip" id="cloud-sync-badge">未开启</span>
           </div>
-          <p class="muted-text small-text">设置一个 <strong>4 位以上同步口令</strong>（不会出现在网址中）。在电脑和手机上输入相同的「用户 ID + 同步口令」，错题本、收藏、笔记和模考成绩会自动双向实时同步。</p>
+          <p class="muted-text small-text">手机和电脑需分别绑定相同的用户 ID 与同步口令。打开页面、切回前台或恢复联网时自动同步，前台每 30 秒检查一次。首次连接已有云端档案时，云端记录会覆盖本地缓存，请先备份需要保留的进度。</p>
           <div class="folder-bar">
             <input class="input" id="user-pin-input" type="password" autocomplete="off" minlength="4" maxlength="32" placeholder="输入 4~32 位同步口令">
             <button class="btn btn-primary" id="btn-cloud-connect" type="button">开启 / 同步</button>
@@ -684,7 +684,7 @@
         <div class="setting-block">
           <div class="setting-label-row">
             <strong>重置当前用户记录</strong>
-            <button class="btn btn-danger-ghost btn-sm" id="btn-reset-user-data" type="button">清空本 ID 数据（含云端）</button>
+            <button class="btn btn-danger-ghost btn-sm" id="btn-reset-user-data" type="button">仅清空本设备数据</button>
           </div>
         </div>
       </div>

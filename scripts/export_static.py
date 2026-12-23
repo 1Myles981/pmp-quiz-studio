@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import shutil
 import sqlite3
@@ -51,7 +52,7 @@ def export_static(
     out_media.mkdir(parents=True, exist_ok=True)
 
     copied: set[str] = set()
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     try:
         paper_rows = conn.execute(
@@ -134,13 +135,15 @@ def export_static(
     )
 
     # Generate static index.html with relative paths and static-mode flag.
+    js_version = hashlib.sha256((static_dir / "app.js").read_bytes()).hexdigest()[:8]
+    css_version = hashlib.sha256((static_dir / "styles.css").read_bytes()).hexdigest()[:8]
     html = (templates_dir / "index.html").read_text(encoding="utf-8")
     html = (
         html.replace('href="/static/manifest.json"', 'href="./manifest.json"')
-        .replace('href="/static/styles.css"', 'href="./styles.css"')
+        .replace('href="/static/styles.css"', f'href="./styles.css?v={css_version}"')
         .replace(
             '<script src="/static/app.js"></script>',
-            '<script>window.PMP_STATIC_MODE = true;</script>\n  <script src="./app.js"></script>',
+            f'<script>window.PMP_STATIC_MODE = true;</script>\n  <script src="./app.js?v={js_version}"></script>',
         )
     )
     (out_dir / "index.html").write_text(html, encoding="utf-8")
