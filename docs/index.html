@@ -12,7 +12,7 @@
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png?v=f880c8fd">
   <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png?v=f880c8fd">
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=9059c631">
+  <link rel="stylesheet" href="./styles.css?v=d0010ff7">
   <script>
     (function () {
       try {
@@ -622,32 +622,54 @@
       </div>
       <div class="modal-body">
         <div class="user-gate-banner" id="user-gate-banner" hidden>
-          <strong>请先登录或创建账号</strong>
-          <p class="small-text">输入自定义用户名和 4~32 位密码，即可创建或同步你的独立刷题记录。</p>
+          <strong id="user-gate-title">登录账号</strong>
+          <p class="small-text" id="user-gate-desc">输入已注册的用户名和密码，同步你的刷题进度。</p>
         </div>
 
         <div class="setting-block" id="cloud-sync-block">
-          <div class="setting-label-row">
-            <strong>账号登录与云同步</strong>
+          <div class="setting-label-row" id="cloud-sync-header">
+            <strong id="cloud-sync-heading">账号登录与云同步</strong>
             <span class="chip" id="cloud-sync-badge">未开启</span>
           </div>
-          <div class="field">
-            <label class="field-label" for="user-id-input">用户名</label>
-            <div class="folder-bar">
-              <input class="input" id="user-id-input" type="text" maxlength="32" autocomplete="username" placeholder="输入用户名（如：zhangsan）">
-              <button class="btn btn-secondary" id="btn-switch-user" type="button" hidden>切换 / 新建</button>
+
+          <div class="user-account-card" id="user-account-card" hidden>
+            <div class="user-account-info">
+              <span class="user-account-label">当前账号</span>
+              <strong class="user-account-name" id="user-current-name">—</strong>
+            </div>
+            <div class="user-account-actions">
+              <button class="btn btn-secondary btn-sm" id="btn-cloud-sync-now" type="button">立即同步</button>
+              <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出登录</button>
             </div>
           </div>
-          <div class="field">
-            <label class="field-label" for="user-pin-input">密码</label>
-            <div class="folder-bar">
-              <input class="input" id="user-pin-input" type="password" autocomplete="current-password" minlength="4" maxlength="32" placeholder="输入 4~32 位密码">
-              <button class="btn btn-primary" id="btn-cloud-connect" type="button">登录 / 注册并同步</button>
+
+          <div id="user-auth-panel">
+            <div class="auth-tabs" id="user-auth-tabs" role="tablist">
+              <button class="auth-tab is-active" id="tab-auth-login" type="button" role="tab" aria-selected="true" data-auth-mode="login">登录</button>
+              <button class="auth-tab" id="tab-auth-register" type="button" role="tab" aria-selected="false" data-auth-mode="register">注册</button>
+            </div>
+            <div class="field">
+              <label class="field-label" for="user-id-input">用户名</label>
+              <div class="folder-bar">
+                <input class="input" id="user-id-input" type="text" maxlength="32" autocomplete="username" placeholder="输入已注册的用户名">
+                <button class="btn btn-secondary" id="btn-switch-user" type="button" hidden>切换 / 新建</button>
+              </div>
+              <div class="auth-check-hint" id="user-id-check-hint" hidden>
+                <span id="user-id-check-text"></span>
+                <button class="auth-inline-link" id="btn-switch-to-login" type="button" hidden>去登录</button>
+              </div>
+            </div>
+            <div class="field">
+              <label class="field-label" for="user-pin-input">密码</label>
+              <div class="folder-bar">
+                <input class="input" id="user-pin-input" type="password" autocomplete="current-password" minlength="4" maxlength="32" placeholder="输入 4~32 位密码">
+                <button class="btn btn-primary" id="btn-cloud-connect" type="button">登录</button>
+              </div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px;">
+
+          <div class="auth-status-row">
             <span class="muted-text small-text" id="cloud-sync-detail" style="margin:0;">尚未在本设备登录</span>
-            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出登录</button>
           </div>
           <div class="user-list" id="user-local-list" hidden></div>
         </div>
@@ -851,6 +873,6 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script>window.PMP_STATIC_MODE = true;</script>
-  <script src="./app.js?v=dbdeb853"></script>
+  <script src="./app.js?v=8bab29f0"></script>
 </body>
 </html>

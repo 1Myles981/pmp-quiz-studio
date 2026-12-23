@@ -62,6 +62,7 @@ async function device(cloud, { id = 'probe', url, storage = id ? new Map([[pinKe
         contains: n => classes.has(n),
       },
       appendChild(el) { messages.push(el.textContent); }, remove() {}, querySelector: element,
+      setAttribute() {}, focus() {},
       addEventListener(name, fn) { (listeners[name] ??= []).push(fn); },
       fire(name, event) { return Promise.all((listeners[name] || []).map(fn => fn(event))); },
     };
@@ -457,6 +458,8 @@ test('fresh root URL visitor is locked in an empty mandatory login gate', async 
   assert.equal(visitor.$('modal-user').classList.contains('is-auth-gate'), true);
   assert.equal(visitor.$('btn-close-user-modal').hidden, true);
   assert.equal(visitor.$('user-gate-banner').hidden, false);
+  assert.equal(visitor.$('user-auth-panel').hidden, false);
+  assert.equal(visitor.$('user-account-card').hidden, true);
   assert.equal(visitor.$('user-logged-in-sections').hidden, true);
   assert.equal(visitor.$('user-id-input').value, '');
   assert.equal(visitor.$('user-pin-input').value, '');
@@ -470,7 +473,7 @@ test('fresh root URL visitor is locked in an empty mandatory login gate', async 
   assert.equal(visitor.$('modal-user').hidden, false);
 });
 
-test('new user registers via username and password; wrong password stays locked', async () => {
+test('login and register tabs are separate with auto username existence check and hidden password box after login', async () => {
   const cloud = server();
   const alice = await device(cloud, { id: null, url: 'https://example.test/app/', storage: new Map() });
   // Empty username is rejected.
@@ -481,8 +484,28 @@ test('new user registers via username and password; wrong password stays locked'
   assert.equal(alice.$('modal-user').hidden, false);
   assert.equal(cloud.rows.size, 0);
 
-  // Valid new username + password creates cloud row and unlocks app.
+  // Default tab is login: nonexistent username must NOT auto-register.
+  assert.equal(alice.$('tab-auth-login').classList.contains('is-active'), true);
+  assert.equal(alice.$('btn-cloud-connect').textContent, '登录');
   alice.$('user-id-input').value = 'alice';
+  alice.$('user-pin-input').value = '5678';
+  await alice.click('btn-cloud-connect');
+  await tick();
+  assert.equal(alice.$('modal-user').hidden, false);
+  assert.equal(cloud.rows.size, 0);
+  assert.match(alice.$('cloud-sync-detail').textContent, /尚未注册/);
+
+  // Switch to register tab: auto-check reports available username.
+  await alice.click('tab-auth-register');
+  await tick();
+  assert.equal(alice.$('tab-auth-register').classList.contains('is-active'), true);
+  assert.equal(alice.$('btn-cloud-connect').textContent, '注册并开始刷题');
+  assert.equal(alice.$('user-id-check-hint').hidden, false);
+  assert.equal(alice.$('user-id-check-text').textContent, '用户名可用');
+  assert.equal(alice.$('btn-switch-to-login').hidden, true);
+  assert.equal(alice.$('btn-cloud-connect').disabled, false);
+
+  // Register alice + password creates cloud row and unlocks app.
   alice.$('user-pin-input').value = '5678';
   await alice.click('btn-cloud-connect');
   await tick();
@@ -493,16 +516,43 @@ test('new user registers via username and password; wrong password stays locked'
   assert.ok(cloud.rows.has('alice'));
   assert.match(alice.$('ai-status-text').textContent, /alice/);
 
-  // Reopening User Center never pre-fills the password.
+  // Reopening User Center while logged in hides the password/auth panel completely.
   await alice.click('btn-user-profile');
   assert.equal(alice.$('user-pin-input').value, '');
   assert.equal(alice.$('modal-user').classList.contains('is-auth-gate'), false);
+  assert.equal(alice.$('user-auth-panel').hidden, true);
+  assert.equal(alice.$('user-account-card').hidden, false);
+  assert.equal(alice.$('user-current-name').textContent, 'alice');
   assert.equal(alice.$('btn-close-user-modal').hidden, false);
   assert.equal(alice.$('user-logged-in-sections').hidden, false);
 
-  // Second visitor with wrong password for alice remains locked.
+  // Second visitor switches to register tab and types existing username "alice".
   const other = await device(cloud, { id: null, url: 'https://example.test/app/', storage: new Map() });
+  await other.click('tab-auth-register');
   other.$('user-id-input').value = 'alice';
+  await other.$('user-id-input').fire('input');
+  await other.runTimers();
+  await tick();
+  assert.equal(other.$('user-id-check-hint').hidden, false);
+  assert.equal(other.$('user-id-check-text').textContent, '用户名已存在请更换用户名或直接登录');
+  assert.equal(other.$('btn-switch-to-login').hidden, false);
+  assert.equal(other.$('btn-cloud-connect').disabled, true);
+
+  // Attempted register submit while username exists is blocked.
+  other.$('user-pin-input').value = '9999';
+  await other.click('btn-cloud-connect');
+  await tick();
+  assert.equal(other.$('modal-user').hidden, false);
+  assert.equal(cloud.rows.get('alice').pin, '5678');
+
+  // Click inline "去登录" switches to login tab keeping username "alice".
+  await other.click('btn-switch-to-login');
+  assert.equal(other.$('tab-auth-login').classList.contains('is-active'), true);
+  assert.equal(other.$('user-id-input').value, 'alice');
+  assert.equal(other.$('user-id-check-hint').hidden, true);
+  assert.equal(other.$('btn-cloud-connect').disabled, false);
+
+  // Wrong password stays locked with PIN error; right password logs in.
   other.$('user-pin-input').value = '9999';
   await other.click('btn-cloud-connect');
   await tick();
@@ -510,6 +560,12 @@ test('new user registers via username and password; wrong password stays locked'
   assert.equal(other.$('modal-user').classList.contains('is-auth-gate'), true);
   assert.equal(other.storage.has(pinKey('alice')), false);
   assert.match(other.$('cloud-sync-detail').textContent, /PIN/);
+
+  other.$('user-pin-input').value = '5678';
+  await other.click('btn-cloud-connect');
+  await tick();
+  assert.equal(other.$('modal-user').hidden, true);
+  assert.equal(other.storage.get(pinKey('alice')), '5678');
 });
 
 test('logout clears saved PIN and active user and locks back to an empty login gate', async () => {
@@ -527,6 +583,8 @@ test('logout clears saved PIN and active user and locks back to an empty login g
   assert.equal(pc.$('modal-user').hidden, false);
   assert.equal(pc.$('modal-user').classList.contains('is-auth-gate'), true);
   assert.equal(pc.$('btn-close-user-modal').hidden, true);
+  assert.equal(pc.$('user-auth-panel').hidden, false);
+  assert.equal(pc.$('user-account-card').hidden, true);
   assert.equal(pc.$('user-logged-in-sections').hidden, true);
   assert.equal(pc.$('user-id-input').value, '');
   assert.equal(pc.$('user-pin-input').value, '');

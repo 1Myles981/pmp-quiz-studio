@@ -18,6 +18,10 @@
   const syncQueues = new Map();
   let syncSession = 0;
   let pendingUrlUser = '';
+  let authMode = 'login';
+  let usernameCheckTimer = null;
+  let usernameCheckSeq = 0;
+  let usernameCheckState = { uid: '', status: 'idle' };
 
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
   const AI_PRESETS = {
@@ -328,18 +332,42 @@
   }
 
   // Serialize requests per profile. Read the latest durable snapshot when a job starts.
-  function syncProgress(uid, pin, interactive = false) {
+  function syncProgress(uid, pin, interactive = false, mode = 'auto') {
     if (!IS_STATIC || !pin) return Promise.resolve(false);
     const session = syncSession;
     const previous = syncQueues.get(uid) || Promise.resolve();
-    const job = previous.then(() => syncOnce(uid, pin, interactive, session));
+    const job = previous.then(() => syncOnce(uid, pin, interactive, session, mode));
     syncQueues.set(uid, job);
     return job.finally(() => {
       if (syncQueues.get(uid) === job) syncQueues.delete(uid);
     });
   }
 
-  async function syncOnce(uid, pin, interactive, session) {
+  async function checkUsernameExists(uid) {
+    const cfg = state.cloudConfig || (await loadCloudConfig());
+    if (!cfg) return { status: 'unknown' };
+    try {
+      const res = await fetch(`${cfg.url.replace(/\/+$/, '')}/rest/v1/rpc/sync_load`, {
+        method: 'POST',
+        headers: {
+          apikey: cfg.anon_key,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ p_user_id: uid, p_pin: '__probe_check_only__' }),
+      });
+      if (!res.ok) return { status: 'unknown' };
+      const data = await res.json().catch(() => ({}));
+      if (data?.ok === true && data?.exists === false) return { status: 'available' };
+      if (data?.exists === true || (data?.ok === false && /PIN|口令|密码/i.test(data?.error || ''))) {
+        return { status: 'exists' };
+      }
+      return { status: 'unknown' };
+    } catch {
+      return { status: 'unknown' };
+    }
+  }
+
+  async function syncOnce(uid, pin, interactive, session, mode = 'auto') {
     const key = userStorageKey(uid);
     const savedPin = getSavedPin(uid);
     if (!interactive && savedPin !== pin) return false;
@@ -360,6 +388,14 @@
       if (changed()) return false;
       if (typeof res.exists !== 'boolean' || (res.exists && (!res.payload || typeof res.payload !== 'object'))) {
         throw new Error('云端档案格式异常，已暂停同步');
+      }
+      if (mode === 'register' && res.exists) {
+        usernameCheckState = { uid, status: 'exists' };
+        renderUsernameCheckHint();
+        throw new Error('用户名已存在请更换用户名或直接登录');
+      }
+      if (mode === 'login' && !res.exists) {
+        throw new Error('该用户名尚未注册，请先切换到「注册」');
       }
 
       const remote = normalizeStorePayload(res.payload);
@@ -401,10 +437,16 @@
       return true;
     } catch (err) {
       if (session !== syncSession) return false;
+      let msg = err.message || '连接云端失败';
+      if (mode === 'register' && /PIN|口令|密码/i.test(msg)) {
+        msg = '用户名已存在请更换用户名或直接登录';
+        usernameCheckState = { uid, status: 'exists' };
+        renderUsernameCheckHint();
+      }
       state.cloudStatus = 'error';
-      state.cloudError = err.message || '连接云端失败';
+      state.cloudError = msg;
       updateUserPill();
-      if (interactive) toast('云同步失败：' + state.cloudError, 'error');
+      if (interactive) toast(mode === 'register' && /用户名已存在/.test(msg) ? msg : '云同步失败：' + msg, 'error');
       return false;
     }
   }
@@ -802,7 +844,125 @@
     };
   }
 
-  function openUserModal({ forceGate = false } = {}) {
+  function renderUsernameCheckHint() {
+    const hint = $('user-id-check-hint');
+    const text = $('user-id-check-text');
+    const link = $('btn-switch-to-login');
+    const submitBtn = $('btn-cloud-connect');
+    if (!hint || !text || !link || !submitBtn) return;
+
+    const rawId = ($('user-id-input')?.value || '').trim();
+    const uid = rawId ? sanitizeUserId(rawId) : '';
+    const show = authMode === 'register' && rawId && usernameCheckState.uid === uid && usernameCheckState.status !== 'idle' && usernameCheckState.status !== 'unknown';
+    if (!show) {
+      hint.hidden = true;
+      hint.className = 'auth-check-hint';
+      text.textContent = '';
+      link.hidden = true;
+      submitBtn.disabled = false;
+      return;
+    }
+    hint.hidden = false;
+    if (usernameCheckState.status === 'checking') {
+      hint.className = 'auth-check-hint is-checking';
+      text.textContent = '正在检测用户名...';
+      link.hidden = true;
+      submitBtn.disabled = false;
+    } else if (usernameCheckState.status === 'available') {
+      hint.className = 'auth-check-hint is-available';
+      text.textContent = '用户名可用';
+      link.hidden = true;
+      submitBtn.disabled = false;
+    } else if (usernameCheckState.status === 'exists') {
+      hint.className = 'auth-check-hint is-taken';
+      text.textContent = '用户名已存在请更换用户名或直接登录';
+      link.hidden = false;
+      submitBtn.disabled = true;
+    }
+  }
+
+  function scheduleUsernameCheck(immediate = false) {
+    clearTimeout(usernameCheckTimer);
+    usernameCheckTimer = null;
+    if (!IS_STATIC || isStaticAuthenticated() || authMode !== 'register') {
+      usernameCheckState = { uid: '', status: 'idle' };
+      renderUsernameCheckHint();
+      return;
+    }
+    const rawId = ($('user-id-input')?.value || '').trim();
+    if (!rawId) {
+      usernameCheckSeq++;
+      usernameCheckState = { uid: '', status: 'idle' };
+      renderUsernameCheckHint();
+      return;
+    }
+    const uid = sanitizeUserId(rawId);
+    if (usernameCheckState.uid === uid && (usernameCheckState.status === 'available' || usernameCheckState.status === 'exists')) {
+      renderUsernameCheckHint();
+      return;
+    }
+    const seq = ++usernameCheckSeq;
+    const run = async () => {
+      if (seq !== usernameCheckSeq || authMode !== 'register') return;
+      usernameCheckState = { uid, status: 'checking' };
+      renderUsernameCheckHint();
+      const result = await checkUsernameExists(uid);
+      const currentRaw = ($('user-id-input')?.value || '').trim();
+      if (seq !== usernameCheckSeq || authMode !== 'register' || sanitizeUserId(currentRaw) !== uid || !currentRaw) return;
+      usernameCheckState = { uid, status: result.status };
+      renderUsernameCheckHint();
+    };
+    if (immediate) {
+      run();
+    } else {
+      usernameCheckTimer = setTimeout(run, 350);
+    }
+  }
+
+  function setAuthMode(mode, { keepUsername = true } = {}) {
+    authMode = mode === 'register' ? 'register' : 'login';
+    const isReg = authMode === 'register';
+    const loginTab = $('tab-auth-login');
+    const regTab = $('tab-auth-register');
+    if (loginTab) {
+      loginTab.classList.toggle('is-active', !isReg);
+      loginTab.setAttribute('aria-selected', String(!isReg));
+    }
+    if (regTab) {
+      regTab.classList.toggle('is-active', isReg);
+      regTab.setAttribute('aria-selected', String(isReg));
+    }
+    if ($('user-gate-title')) $('user-gate-title').textContent = isReg ? '注册新账号' : '登录账号';
+    if ($('user-gate-desc')) {
+      $('user-gate-desc').textContent = isReg
+        ? '创建独立用户名和 4~32 位密码，跨设备自动同步进度。'
+        : '输入已注册的用户名和密码，同步你的刷题进度。';
+    }
+    if (!keepUsername && $('user-id-input')) $('user-id-input').value = '';
+    if ($('user-id-input')) $('user-id-input').placeholder = isReg ? '创建新用户名（如：zhangsan）' : '输入已注册的用户名';
+    if ($('user-pin-input')) {
+      $('user-pin-input').value = '';
+      $('user-pin-input').placeholder = isReg ? '设置 4~32 位密码' : '输入登录密码';
+      $('user-pin-input').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
+    }
+    if ($('btn-cloud-connect')) $('btn-cloud-connect').textContent = isReg ? '注册并开始刷题' : '登录';
+    if (state.cloudStatus === 'error') {
+      state.cloudStatus = 'off';
+      state.cloudError = '';
+      updateCloudModalUI();
+    }
+    clearTimeout(usernameCheckTimer);
+    usernameCheckTimer = null;
+    if (isReg && ($('user-id-input')?.value || '').trim()) {
+      scheduleUsernameCheck(true);
+    } else {
+      usernameCheckSeq++;
+      usernameCheckState = { uid: '', status: 'idle' };
+      renderUsernameCheckHint();
+    }
+  }
+
+  function openUserModal({ forceGate = false, mode } = {}) {
     if ($('sync-build')) $('sync-build').textContent = build || '';
     const gate = IS_STATIC && (forceGate || !isStaticAuthenticated());
     $('user-id-input').value = state.userId || pendingUrlUser || '';
@@ -815,7 +975,19 @@
     modal.classList.toggle('is-auth-gate', gate);
     if ($('btn-close-user-modal')) $('btn-close-user-modal').hidden = gate;
     if ($('user-gate-banner')) $('user-gate-banner').hidden = !gate;
+    if ($('user-auth-panel')) $('user-auth-panel').hidden = !gate;
+    if ($('user-account-card')) $('user-account-card').hidden = gate;
+    if ($('user-current-name')) $('user-current-name').textContent = state.userId || '—';
     if ($('user-logged-in-sections')) $('user-logged-in-sections').hidden = gate;
+    if (gate) {
+      setAuthMode(mode || 'login', { keepUsername: true });
+    } else {
+      clearTimeout(usernameCheckTimer);
+      usernameCheckTimer = null;
+      usernameCheckSeq++;
+      usernameCheckState = { uid: '', status: 'idle' };
+      renderUsernameCheckHint();
+    }
     updateCloudModalUI();
     openModal('modal-user');
   }
@@ -2669,8 +2841,30 @@
     });
     $('btn-user-profile').addEventListener('click', () => openUserModal());
     $('btn-switch-user').addEventListener('click', () => switchStaticUser($('user-id-input').value));
+    $('tab-auth-login').addEventListener('click', () => setAuthMode('login'));
+    $('tab-auth-register').addEventListener('click', () => setAuthMode('register'));
+    $('btn-switch-to-login').addEventListener('click', () => {
+      setAuthMode('login', { keepUsername: true });
+      $('user-pin-input')?.focus?.();
+    });
     $('user-id-input').addEventListener('input', () => {
       $('user-pin-input').value = '';
+      usernameCheckState = { uid: '', status: 'idle' };
+      scheduleUsernameCheck(false);
+    });
+    $('user-id-input').addEventListener('blur', () => {
+      scheduleUsernameCheck(true);
+    });
+    $('user-pin-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        $('btn-cloud-connect').click();
+      }
+    });
+    $('btn-cloud-sync-now').addEventListener('click', async () => {
+      if (!isStaticAuthenticated()) return;
+      const ok = await syncCurrentUser();
+      toast(ok ? '已同步最新进度' : '同步失败，请检查网络', ok ? 'success' : 'error');
     });
     $('btn-cloud-connect').addEventListener('click', async () => {
       const rawId = $('user-id-input').value.trim();
@@ -2682,10 +2876,19 @@
       if (pin.length < 4 || pin.length > 32) {
         return toast('密码长度需为 4~32 位', 'error');
       }
-      const ok = await syncProgress(uid, pin, true);
+      const mode = isStaticAuthenticated() && uid === state.userId ? 'auto' : authMode;
+      if (mode === 'register' && usernameCheckState.uid === uid && usernameCheckState.status === 'exists') {
+        return toast('用户名已存在请更换用户名或直接登录', 'error');
+      }
+      const ok = await syncProgress(uid, pin, true, mode);
       if (ok && state.userId === uid) {
         $('user-pin-input').value = '';
         pendingUrlUser = '';
+        clearTimeout(usernameCheckTimer);
+        usernameCheckTimer = null;
+        usernameCheckSeq++;
+        usernameCheckState = { uid: '', status: 'idle' };
+        renderUsernameCheckHint();
         closeModal('modal-user');
         updateUserPill();
       }
@@ -2694,6 +2897,10 @@
       syncSession++;
       clearTimeout(cloudPushTimer);
       cloudPushTimer = null;
+      clearTimeout(usernameCheckTimer);
+      usernameCheckTimer = null;
+      usernameCheckSeq++;
+      usernameCheckState = { uid: '', status: 'idle' };
       cancelStudyTimers();
       const oldUid = state.userId;
       if (oldUid) setSavedPin('', oldUid);
@@ -2721,7 +2928,7 @@
       $('user-pin-input').value = '';
       updateUserPill();
       switchView('dashboard');
-      openUserModal({ forceGate: true });
+      openUserModal({ forceGate: true, mode: 'login' });
       toast('已退出登录（云端数据仍保留）', 'info');
     });
     $('user-local-list').addEventListener('click', (e) => {
