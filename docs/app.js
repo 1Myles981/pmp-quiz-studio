@@ -17,6 +17,7 @@
   let cloudPushTimer = null;
   const syncQueues = new Map();
   let syncSession = 0;
+  let pendingUrlUser = '';
 
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
   const AI_PRESETS = {
@@ -69,7 +70,7 @@
     wbItems: [],
 
     // Static mode user & cloud sync
-    userId: 'default',
+    userId: '',
     cloudConfig: null,
     cloudStatus: 'off', // 'off' | 'syncing' | 'synced' | 'error'
     cloudLastAt: '',
@@ -149,19 +150,35 @@
     }
   }
 
+  function isStaticAuthenticated() {
+    return Boolean(state.userId && getSavedPin(state.userId));
+  }
+
   function initStaticUser() {
     const params = new URLSearchParams(window.location.search);
     const fromUrl = params.get('u');
     const saved = localStorage.getItem(STATIC_ACTIVE_USER_KEY);
+    pendingUrlUser = '';
     if (fromUrl) {
-      state.userId = sanitizeUserId(fromUrl);
-      localStorage.setItem(STATIC_ACTIVE_USER_KEY, state.userId);
-      saveKnownUser(state.userId);
+      const urlUser = sanitizeUserId(fromUrl);
+      if (getSavedPin(urlUser)) {
+        state.userId = urlUser;
+        localStorage.setItem(STATIC_ACTIVE_USER_KEY, state.userId);
+        saveKnownUser(state.userId);
+      } else {
+        state.userId = '';
+        pendingUrlUser = urlUser;
+      }
     } else if (saved) {
-      state.userId = sanitizeUserId(saved);
-      saveKnownUser(state.userId);
+      const savedUser = sanitizeUserId(saved);
+      if (getSavedPin(savedUser)) {
+        state.userId = savedUser;
+        saveKnownUser(state.userId);
+      } else {
+        state.userId = '';
+      }
     } else {
-      state.userId = 'default';
+      state.userId = '';
     }
     updateUserPill();
   }
@@ -175,7 +192,11 @@
     const aiPill = $('ai-status-pill');
     const aiText = $('ai-status-text');
     if (IS_STATIC && aiPill && aiText) {
-      if (state.cloudStatus === 'synced') {
+      if (!state.userId) {
+        aiPill.classList.remove('is-ok');
+        aiPill.classList.add('is-warn');
+        aiText.textContent = '未登录 · 点此登录或注册';
+      } else if (state.cloudStatus === 'synced') {
         aiPill.classList.remove('is-warn');
         aiPill.classList.add('is-ok');
         aiText.textContent = `用户名：${state.userId} · 已云端同步`;
@@ -201,10 +222,12 @@
   }
 
   function getSavedPin(uid = state.userId) {
+    if (!uid) return '';
     return localStorage.getItem(pinStorageKey(uid)) || '';
   }
 
   function setSavedPin(pin, uid = state.userId) {
+    if (!uid) return;
     if (pin) localStorage.setItem(pinStorageKey(uid), pin);
     else localStorage.removeItem(pinStorageKey(uid));
   }
@@ -297,7 +320,9 @@
     } else {
       badge.className = 'chip';
       badge.textContent = '未开启';
-      detail.textContent = '尚未在本设备登录（仅保存在当前浏览器）';
+      detail.textContent = state.userId
+        ? '尚未在本设备登录（仅保存在当前浏览器）'
+        : '请输入用户名和密码以创建或登录账号';
       disBtn.hidden = true;
     }
   }
@@ -777,19 +802,20 @@
     };
   }
 
-  function openUserModal() {
+  function openUserModal({ forceGate = false } = {}) {
     if ($('sync-build')) $('sync-build').textContent = build || '';
-    $('user-id-input').value = state.userId;
-    $('user-pin-input').value = getSavedPin();
+    const gate = IS_STATIC && (forceGate || !isStaticAuthenticated());
+    $('user-id-input').value = state.userId || pendingUrlUser || '';
+    $('user-pin-input').value = '';
     const base = window.location.href.split('?')[0].split('#')[0];
-    $('user-share-url').textContent = `${base}?u=${encodeURIComponent(state.userId)}`;
-    const users = Array.from(new Set([state.userId, ...getKnownUsers()]));
-    $('user-local-list').innerHTML = users
-      .map(
-        (u) => `<button class="user-chip ${u === state.userId ? 'is-active' : ''}" type="button" data-pick-user="${escapeHtml(u)}">${escapeHtml(u)}</button>`
-      )
-      .join('');
+    $('user-share-url').textContent = state.userId ? `${base}?u=${encodeURIComponent(state.userId)}` : '—';
+    $('user-local-list').innerHTML = '';
     $('import-sync-textarea').value = '';
+    const modal = $('modal-user');
+    modal.classList.toggle('is-auth-gate', gate);
+    if ($('btn-close-user-modal')) $('btn-close-user-modal').hidden = gate;
+    if ($('user-gate-banner')) $('user-gate-banner').hidden = !gate;
+    if ($('user-logged-in-sections')) $('user-logged-in-sections').hidden = gate;
     updateCloudModalUI();
     openModal('modal-user');
   }
@@ -829,7 +855,8 @@
   async function replaceProgress(store, action) {
     const uid = state.userId;
     const pin = getSavedPin(uid);
-    if ($('user-id-input').value !== uid || $('user-pin-input').value.trim() !== pin) {
+    const typedPin = $('user-pin-input').value.trim();
+    if (!uid || $('user-id-input').value !== uid || (typedPin && typedPin !== pin)) {
       return toast('请先切换到目标用户名，并确认密码', 'error');
     }
     const reset = action === 'reset';
@@ -950,6 +977,7 @@
   }
 
   function closeModal(id) {
+    if (id === 'modal-user' && IS_STATIC && !isStaticAuthenticated()) return;
     $(id).hidden = true;
   }
 
@@ -1048,7 +1076,26 @@
   }
 
   // ==================== Dashboard ====================
+  function resetLoggedOutDashboard() {
+    $('stat-total-q').textContent = '—';
+    $('stat-total-papers').textContent = '登录后查看试卷';
+    $('stat-practiced').textContent = '—';
+    $('stat-attempts').textContent = '累计作答 —';
+    $('stat-accuracy').textContent = '—';
+    $('stat-wrong').textContent = '—';
+    $('stat-starred').textContent = '收藏 —';
+    $('nav-wrong-badge').hidden = true;
+    $('paper-grid').innerHTML = '';
+    $('dashboard-empty').hidden = true;
+    $('recent-exams-section').hidden = true;
+    $('exam-history-list').innerHTML = '';
+  }
+
   async function loadDashboard() {
+    if (IS_STATIC && !state.userId) {
+      resetLoggedOutDashboard();
+      return;
+    }
     try {
       const [paperRes, examRes] = await Promise.all([
         api('/api/papers'),
@@ -2620,30 +2667,62 @@
       loadHealth();
       openModal('modal-settings');
     });
-    $('btn-user-profile').addEventListener('click', openUserModal);
+    $('btn-user-profile').addEventListener('click', () => openUserModal());
     $('btn-switch-user').addEventListener('click', () => switchStaticUser($('user-id-input').value));
     $('user-id-input').addEventListener('input', () => {
-      $('user-pin-input').value = $('user-id-input').value === state.userId ? getSavedPin() : '';
+      $('user-pin-input').value = '';
     });
     $('btn-cloud-connect').addEventListener('click', async () => {
-      const uid = sanitizeUserId($('user-id-input').value);
+      const rawId = $('user-id-input').value.trim();
+      if (!rawId) {
+        return toast('请输入用户名', 'error');
+      }
+      const uid = sanitizeUserId(rawId);
       const pin = $('user-pin-input').value.trim();
       if (pin.length < 4 || pin.length > 32) {
         return toast('密码长度需为 4~32 位', 'error');
       }
-      await syncProgress(uid, pin, true);
+      const ok = await syncProgress(uid, pin, true);
+      if (ok && state.userId === uid) {
+        $('user-pin-input').value = '';
+        pendingUrlUser = '';
+        closeModal('modal-user');
+        updateUserPill();
+      }
     });
     $('btn-cloud-disconnect').addEventListener('click', () => {
       syncSession++;
       clearTimeout(cloudPushTimer);
       cloudPushTimer = null;
-      setSavedPin('', state.userId);
+      cancelStudyTimers();
+      const oldUid = state.userId;
+      if (oldUid) setSavedPin('', oldUid);
+      localStorage.removeItem(STATIC_ACTIVE_USER_KEY);
+      pendingUrlUser = '';
+      state.userId = '';
+      state.papers = [];
+      state.summary = null;
+      state.exams = [];
+      state.questions = [];
+      state.wbItems = [];
+      state.practiceResults = {};
+      state.multiSelections = {};
+      state.eliminated = {};
+      state.examSession = null;
+      state.examDraft = {};
+      state.examFlagged = new Set();
+      state.examReport = null;
       state.cloudStatus = 'off';
       state.cloudLastAt = '';
       state.cloudError = '';
+      const url = new URL(window.location.href);
+      url.searchParams.delete('u');
+      window.history.replaceState({}, '', url.toString());
       $('user-pin-input').value = '';
       updateUserPill();
-      toast('已退出本设备云同步（云端数据仍保留）', 'info');
+      switchView('dashboard');
+      openUserModal({ forceGate: true });
+      toast('已退出登录（云端数据仍保留）', 'info');
     });
     $('user-local-list').addEventListener('click', (e) => {
       const chip = e.target.closest('[data-pick-user]');
@@ -2708,7 +2787,10 @@
     );
     qsa('.modal-backdrop').forEach((bd) =>
       bd.addEventListener('click', (e) => {
-        if (e.target === bd) bd.hidden = true;
+        if (e.target === bd) {
+          if (bd.id === 'modal-user' && IS_STATIC && !isStaticAuthenticated()) return;
+          bd.hidden = true;
+        }
       })
     );
 
@@ -3132,7 +3214,10 @@
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (qsa('.modal-backdrop').some((m) => !m.hidden) || !$('lightbox').hidden) {
         if (e.key === 'Escape') {
-          qsa('.modal-backdrop').forEach((m) => (m.hidden = true));
+          qsa('.modal-backdrop').forEach((m) => {
+            if (m.id === 'modal-user' && IS_STATIC && !isStaticAuthenticated()) return;
+            m.hidden = true;
+          });
           closeLightbox();
         }
         return;
@@ -3179,10 +3264,14 @@
     $('ai-preset-select').value = getDefaultAiPresetKey();
     bindEvents();
     loadHealth();
-    loadDashboard();
+    if (!IS_STATIC || isStaticAuthenticated()) {
+      loadDashboard();
+    } else {
+      resetLoggedOutDashboard();
+    }
     if (IS_STATIC) {
       const maybeAutoPull = () => {
-        if (!getSavedPin() || cloudPushTimer || syncQueues.has(state.userId)) return;
+        if (!isStaticAuthenticated() || cloudPushTimer || syncQueues.has(state.userId)) return;
         if (state.view === 'study' && state.mode === 'exam' && !state.examReport && !readUserStore()._pending) return;
         syncCurrentUser();
       };
@@ -3200,10 +3289,11 @@
       setInterval(() => {
         if (document.visibilityState === 'visible') maybeAutoPull();
       }, 30000);
-      if (getSavedPin()) {
+      if (isStaticAuthenticated()) {
         await syncCurrentUser();
-      } else if (await loadCloudConfig() && !getSavedPin()) {
-        toast('点击右上角「用户中心」输入用户名和密码，即可在手机和电脑间同步', 'info', 4600);
+      } else {
+        openUserModal({ forceGate: true });
+        await loadCloudConfig();
       }
     }
   }

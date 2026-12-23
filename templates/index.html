@@ -616,11 +616,16 @@
     <div class="modal">
       <div class="modal-head">
         <h3>用户中心 <small class="muted-text" id="sync-build"></small></h3>
-        <button class="icon-btn" data-close-modal="modal-user" type="button" aria-label="关闭">
+        <button class="icon-btn" id="btn-close-user-modal" data-close-modal="modal-user" type="button" aria-label="关闭">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="modal-body">
+        <div class="user-gate-banner" id="user-gate-banner" hidden>
+          <strong>请先登录或创建账号</strong>
+          <p class="small-text">输入自定义用户名和 4~32 位密码，即可创建或同步你的独立刷题记录。</p>
+        </div>
+
         <div class="setting-block" id="cloud-sync-block">
           <div class="setting-label-row">
             <strong>账号登录与云同步</strong>
@@ -629,57 +634,65 @@
           <div class="field">
             <label class="field-label" for="user-id-input">用户名</label>
             <div class="folder-bar">
-              <input class="input" id="user-id-input" type="text" maxlength="32" autocomplete="username" placeholder="输入用户名，如 myles、alice">
-              <button class="btn btn-secondary" id="btn-switch-user" type="button">切换 / 新建</button>
+              <input class="input" id="user-id-input" type="text" maxlength="32" autocomplete="username" placeholder="输入用户名（如：zhangsan）">
+              <button class="btn btn-secondary" id="btn-switch-user" type="button" hidden>切换 / 新建</button>
             </div>
           </div>
           <div class="field">
             <label class="field-label" for="user-pin-input">密码</label>
             <div class="folder-bar">
               <input class="input" id="user-pin-input" type="password" autocomplete="current-password" minlength="4" maxlength="32" placeholder="输入 4~32 位密码">
-              <button class="btn btn-primary" id="btn-cloud-connect" type="button">登录 / 同步</button>
+              <button class="btn btn-primary" id="btn-cloud-connect" type="button">登录 / 注册并同步</button>
             </div>
           </div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px;">
             <span class="muted-text small-text" id="cloud-sync-detail" style="margin:0;">尚未在本设备登录</span>
-            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出本机同步</button>
+            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出登录</button>
           </div>
-          <div class="user-list" id="user-local-list"></div>
-          <div class="lan-url-row" style="margin-top:4px;">
-            <code id="user-share-url">—</code>
-            <button class="btn btn-secondary btn-sm" id="btn-copy-user-url" type="button">复制专属链接</button>
-          </div>
+          <div class="user-list" id="user-local-list" hidden></div>
         </div>
 
-        <div class="setting-block">
-          <div class="setting-label-row">
-            <strong>导出进度（离线备份）</strong>
+        <div id="user-logged-in-sections">
+          <div class="setting-block">
+            <div class="setting-label-row">
+              <strong>专属同步链接</strong>
+            </div>
+            <div class="lan-url-row" style="margin-top:4px;">
+              <code id="user-share-url">—</code>
+              <button class="btn btn-secondary btn-sm" id="btn-copy-user-url" type="button">复制专属链接</button>
+            </div>
           </div>
-          <p class="muted-text small-text">把当前用户的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn btn-secondary btn-sm" id="btn-export-sync-code" type="button">生成并复制同步码</button>
-            <button class="btn btn-ghost btn-sm" id="btn-export-sync-file" type="button">下载 JSON 备份</button>
-          </div>
-        </div>
 
-        <div class="setting-block">
-          <div class="setting-label-row">
-            <strong>导入进度</strong>
+          <div class="setting-block">
+            <div class="setting-label-row">
+              <strong>导出进度（离线备份）</strong>
+            </div>
+            <p class="muted-text small-text">把当前用户的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-secondary btn-sm" id="btn-export-sync-code" type="button">生成并复制同步码</button>
+              <button class="btn btn-ghost btn-sm" id="btn-export-sync-file" type="button">下载 JSON 备份</button>
+            </div>
           </div>
-          <textarea class="textarea" id="import-sync-textarea" rows="3" placeholder="在此粘贴从其他设备导出的同步码（以 PMP1: 开头）或 JSON..."></textarea>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-            <button class="btn btn-primary btn-sm" id="btn-import-sync-code" type="button">导入并覆盖当前用户</button>
-            <label class="btn btn-secondary btn-sm upload-inline-btn">
-              <input type="file" id="input-import-sync-file" accept=".json,application/json,text/plain" hidden>
-              从文件导入
-            </label>
-          </div>
-        </div>
 
-        <div class="setting-block">
-          <div class="setting-label-row">
-            <strong>重置当前用户记录</strong>
-            <button class="btn btn-danger-ghost btn-sm" id="btn-reset-user-data" type="button">仅清空本设备数据</button>
+          <div class="setting-block">
+            <div class="setting-label-row">
+              <strong>导入进度</strong>
+            </div>
+            <textarea class="textarea" id="import-sync-textarea" rows="3" placeholder="在此粘贴从其他设备导出的同步码（以 PMP1: 开头）或 JSON..."></textarea>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <button class="btn btn-primary btn-sm" id="btn-import-sync-code" type="button">导入并覆盖当前用户</button>
+              <label class="btn btn-secondary btn-sm upload-inline-btn">
+                <input type="file" id="input-import-sync-file" accept=".json,application/json,text/plain" hidden>
+                从文件导入
+              </label>
+            </div>
+          </div>
+
+          <div class="setting-block">
+            <div class="setting-label-row">
+              <strong>重置当前用户记录</strong>
+              <button class="btn btn-danger-ghost btn-sm" id="btn-reset-user-data" type="button">仅清空本设备数据</button>
+            </div>
           </div>
         </div>
       </div>

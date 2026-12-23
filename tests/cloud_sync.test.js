@@ -42,14 +42,25 @@ function server() {
 }
 
 // Separate browser globals, clocks and storage. Only the simulated RPC server is shared.
-async function device(cloud, { id = 'probe', storage = new Map([[pinKey(id), '1234']]), skew = 0, config } = {}) {
+async function device(cloud, { id = 'probe', url, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config } = {}) {
   const elements = new Map();
   const timers = new Map();
   const messages = [];
   function element() {
     const listeners = {};
+    const classes = new Set();
     return {
-      hidden: true, style: {}, value: '', classList: { add() {}, remove() {}, toggle() {} },
+      hidden: true, style: {}, value: '',
+      classList: {
+        add: (...names) => names.forEach(n => classes.add(n)),
+        remove: (...names) => names.forEach(n => classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force === undefined ? !classes.has(n) : !!force;
+          if (on) classes.add(n); else classes.delete(n);
+          return on;
+        },
+        contains: n => classes.has(n),
+      },
       appendChild(el) { messages.push(el.textContent); }, remove() {}, querySelector: element,
       addEventListener(name, fn) { (listeners[name] ??= []).push(fn); },
       fire(name, event) { return Promise.all((listeners[name] || []).map(fn => fn(event))); },
@@ -59,8 +70,8 @@ async function device(cloud, { id = 'probe', storage = new Map([[pinKey(id), '12
     if (!elements.has(name)) elements.set(name, element());
     return elements.get(name);
   }
-  const location = new URL('https://example.test/app/?u=' + encodeURIComponent(id));
-  const window = { ...element(), PMP_STATIC_MODE: true, location, history: { replaceState() {} }, scrollTo() {} };
+  const location = new URL(url ?? ('https://example.test/app/' + (id ? '?u=' + encodeURIComponent(id) : '')));
+  const window = { ...element(), PMP_STATIC_MODE: true, location, history: { replaceState(_s, _t, next) { if (next) location.href = new URL(next, location.href).href; } }, scrollTo() {} };
   const document = {
     ...element(), visibilityState: 'visible', body: element(), getElementById: $, createElement: element,
     currentScript: { src: 'https://example.test/app.js?v=1234abcd' },
@@ -437,4 +448,88 @@ test('switch during debounce flushes only the outgoing ID and keeps the new ID a
   assert.match(pc.$('ai-status-text').textContent, /second/);
   assert.equal(pc.$('cloud-sync-badge').textContent, '未开启');
   assert.equal(pc.$('stat-practiced').textContent, 0);
+});
+
+test('fresh root URL visitor is locked in an empty mandatory login gate', async () => {
+  const cloud = server();
+  const visitor = await device(cloud, { id: null, url: 'https://example.test/app/', storage: new Map() });
+  assert.equal(visitor.$('modal-user').hidden, false);
+  assert.equal(visitor.$('modal-user').classList.contains('is-auth-gate'), true);
+  assert.equal(visitor.$('btn-close-user-modal').hidden, true);
+  assert.equal(visitor.$('user-gate-banner').hidden, false);
+  assert.equal(visitor.$('user-logged-in-sections').hidden, true);
+  assert.equal(visitor.$('user-id-input').value, '');
+  assert.equal(visitor.$('user-pin-input').value, '');
+  assert.equal(visitor.$('user-local-list').innerHTML, '');
+  assert.equal(visitor.$('user-share-url').textContent, '—');
+  assert.equal(visitor.$('stat-total-q').textContent, '—');
+  // Backdrop click cannot dismiss mandatory login gate.
+  await visitor.$('modal-user').fire('click', { target: visitor.$('modal-user') });
+  assert.equal(visitor.$('modal-user').hidden, false);
+  await visitor.click('btn-close-user-modal');
+  assert.equal(visitor.$('modal-user').hidden, false);
+});
+
+test('new user registers via username and password; wrong password stays locked', async () => {
+  const cloud = server();
+  const alice = await device(cloud, { id: null, url: 'https://example.test/app/', storage: new Map() });
+  // Empty username is rejected.
+  alice.$('user-id-input').value = '   ';
+  alice.$('user-pin-input').value = '5678';
+  await alice.click('btn-cloud-connect');
+  await tick();
+  assert.equal(alice.$('modal-user').hidden, false);
+  assert.equal(cloud.rows.size, 0);
+
+  // Valid new username + password creates cloud row and unlocks app.
+  alice.$('user-id-input').value = 'alice';
+  alice.$('user-pin-input').value = '5678';
+  await alice.click('btn-cloud-connect');
+  await tick();
+  assert.equal(alice.$('modal-user').hidden, true);
+  assert.equal(alice.$('user-pin-input').value, '');
+  assert.equal(alice.storage.get(pinKey('alice')), '5678');
+  assert.equal(alice.storage.get('pmp_active_user_id'), 'alice');
+  assert.ok(cloud.rows.has('alice'));
+  assert.match(alice.$('ai-status-text').textContent, /alice/);
+
+  // Reopening User Center never pre-fills the password.
+  await alice.click('btn-user-profile');
+  assert.equal(alice.$('user-pin-input').value, '');
+  assert.equal(alice.$('modal-user').classList.contains('is-auth-gate'), false);
+  assert.equal(alice.$('btn-close-user-modal').hidden, false);
+  assert.equal(alice.$('user-logged-in-sections').hidden, false);
+
+  // Second visitor with wrong password for alice remains locked.
+  const other = await device(cloud, { id: null, url: 'https://example.test/app/', storage: new Map() });
+  other.$('user-id-input').value = 'alice';
+  other.$('user-pin-input').value = '9999';
+  await other.click('btn-cloud-connect');
+  await tick();
+  assert.equal(other.$('modal-user').hidden, false);
+  assert.equal(other.$('modal-user').classList.contains('is-auth-gate'), true);
+  assert.equal(other.storage.has(pinKey('alice')), false);
+  assert.match(other.$('cloud-sync-detail').textContent, /PIN/);
+});
+
+test('logout clears saved PIN and active user and locks back to an empty login gate', async () => {
+  const cloud = server();
+  const pc = await device(cloud);
+  await pc.answer();
+  assert.equal(pc.storage.get(pinKey('probe')), '1234');
+  await pc.click('btn-user-profile');
+  assert.equal(pc.$('user-pin-input').value, '');
+  await pc.click('btn-cloud-disconnect');
+  await tick();
+  assert.equal(pc.storage.has(pinKey('probe')), false);
+  assert.equal(pc.storage.has('pmp_active_user_id'), false);
+  assert.equal(pc.window.location.searchParams.has('u'), false);
+  assert.equal(pc.$('modal-user').hidden, false);
+  assert.equal(pc.$('modal-user').classList.contains('is-auth-gate'), true);
+  assert.equal(pc.$('btn-close-user-modal').hidden, true);
+  assert.equal(pc.$('user-logged-in-sections').hidden, true);
+  assert.equal(pc.$('user-id-input').value, '');
+  assert.equal(pc.$('user-pin-input').value, '');
+  assert.equal(pc.$('stat-total-q').textContent, '—');
+  assert.equal(pc.$('nav-wrong-badge').hidden, true);
 });
