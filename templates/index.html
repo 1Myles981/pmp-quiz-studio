@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1D4ED8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="PMP刷题">
+  <title>PMP 刷题工坊</title>
+  <link rel="manifest" href="/static/manifest.json">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('pmp_theme');
+        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <button class="brand" id="btn-home" type="button" aria-label="返回总览">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>
+              <path d="m9 10 2 2 4-4"/>
+            </svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">PMP 刷题工坊</span>
+            <span class="brand-sub">LOCAL STUDIO</span>
+          </span>
+        </button>
+
+        <nav class="nav-tabs" aria-label="主导航">
+          <button class="nav-tab is-active" data-view="dashboard" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="nav-tab" data-view="import" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            <span>导入题库</span>
+          </button>
+          <button class="nav-tab" data-view="wrongbook" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span>错题与收藏</span>
+            <span class="nav-badge" id="nav-wrong-badge" hidden>0</span>
+          </button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button class="user-pill" id="btn-user-profile" type="button" hidden title="切换用户 ID 或导出/导入学习进度">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span id="user-pill-label">default</span>
+          </button>
+          <button class="icon-btn" id="btn-settings" type="button" title="设置与手机访问" aria-label="设置与手机访问">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button class="icon-btn" id="btn-theme" type="button" title="切换深浅色主题" aria-label="切换深浅色主题">
+            <svg class="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg class="icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="main-container">
+      <!-- ==================== VIEW 1: DASHBOARD ==================== -->
+      <section class="view is-active" id="view-dashboard">
+        <div class="hero-row">
+          <div>
+            <h1 class="page-title">备考总览</h1>
+            <p class="page-subtitle">题库与做题记录保存在本机 SQLite，支持局域网手机同刷与 DeepSeek 逐题解析。</p>
+          </div>
+          <div class="hero-actions">
+            <span class="status-pill" id="ai-status-pill" title="点击查看配置说明">
+              <span class="status-dot"></span>
+              <span id="ai-status-text">检测 AI 状态...</span>
+            </span>
+            <button class="btn btn-primary" id="btn-go-import" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              导入新套卷
+            </button>
+          </div>
+        </div>
+
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">题库总题数</span>
+            <span class="stat-value" id="stat-total-q">0</span>
+            <span class="stat-meta" id="stat-total-papers">0 套试卷</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">已练习题数</span>
+            <span class="stat-value" id="stat-practiced">0</span>
+            <span class="stat-meta" id="stat-attempts">累计作答 0 次</span>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">综合正确率</span>
+            <span class="stat-value is-accent" id="stat-accuracy">—</span>
+            <span class="stat-meta">按全部作答记录统计</span>
+          </div>
+          <div class="stat-card stat-card-clickable" id="stat-wrong-card" role="button" tabindex="0">
+            <span class="stat-label">待消灭错题</span>
+            <span class="stat-value is-danger" id="stat-wrong">0</span>
+            <span class="stat-meta" id="stat-starred">收藏 0 题 · 点击复习</span>
+          </div>
+        </div>
+
+        <div class="section-header">
+          <h2 class="section-title">套卷题库</h2>
+          <button class="btn btn-ghost btn-sm" id="btn-refresh-dashboard" type="button">刷新</button>
+        </div>
+
+        <div class="paper-grid" id="paper-grid"></div>
+
+        <div class="empty-state" id="dashboard-empty" hidden>
+          <div class="empty-icon" aria-hidden="true">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+          </div>
+          <h3>还没有导入套卷</h3>
+          <p>上传一份题目 PDF 和答案图片，或直接扫描你的「课后习题」文件夹即可开始刷题。</p>
+          <button class="btn btn-primary" id="btn-empty-import" type="button">立即导入第一套</button>
+        </div>
+
+        <div class="recent-exams-section" id="recent-exams-section" hidden>
+          <div class="section-header">
+            <h2 class="section-title">最近模考记录</h2>
+          </div>
+          <div class="exam-history-list" id="exam-history-list"></div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 2: IMPORT STUDIO ==================== -->
+      <section class="view" id="view-import">
+        <div class="hero-row">
+          <div>
+            <h1 class="page-title">导入与快检</h1>
+            <p class="page-subtitle">自动提取 PDF 题目、图表与矢量示意图，离线 OCR 识别答案速查表或带解析长图。</p>
+          </div>
+        </div>
+
+        <div class="import-layout">
+          <!-- Step 1: Source Picker -->
+          <div class="card import-card">
+            <div class="card-head-row">
+              <div class="step-badge">1</div>
+              <h2 class="card-title">选择题目 PDF 与答案素材</h2>
+              <div class="source-switch">
+                <button class="seg-btn is-active" data-import-tab="upload" type="button">上传文件</button>
+                <button class="seg-btn" data-import-tab="folder" type="button">扫描文件夹</button>
+              </div>
+            </div>
+
+            <!-- Upload panel -->
+            <div id="import-panel-upload">
+              <div class="dropzone-grid">
+                <label class="dropzone" id="dropzone-pdf" for="input-pdf">
+                  <input type="file" id="input-pdf" accept=".pdf,application/pdf" hidden>
+                  <div class="dropzone-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                  </div>
+                  <div class="dropzone-title">题目 PDF（必选）</div>
+                  <div class="dropzone-sub" id="pdf-file-label">点击选择或拖拽 PDF 到此处</div>
+                </label>
+
+                <label class="dropzone" id="dropzone-answers" for="input-answers">
+                  <input type="file" id="input-answers" accept="image/*" multiple hidden>
+                  <div class="dropzone-icon">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                  </div>
+                  <div class="dropzone-title">答案图片（可选，支持多张）</div>
+                  <div class="dropzone-sub" id="answer-files-label">支持速查表或带解析长截图</div>
+                </label>
+              </div>
+            </div>
+
+            <!-- Scan folder panel -->
+            <div id="import-panel-folder" hidden>
+              <div class="folder-bar">
+                <input class="input" id="input-scan-dir" type="text" placeholder="例如：D:\Project\PMP学习\课后习题">
+                <button class="btn btn-secondary" id="btn-scan-folder" type="button">扫描目录</button>
+              </div>
+              <div class="scan-results" id="scan-results">
+                <p class="muted-text">点击「扫描目录」自动列出文件夹中的 PDF 与答案图片。</p>
+              </div>
+            </div>
+
+            <div class="import-options-grid">
+              <div class="field">
+                <label class="field-label" for="import-title">套卷标题（留空自动读取 PDF 标题）</label>
+                <input class="input" id="import-title" type="text" placeholder="例如：第01次课后模拟题（30题）">
+              </div>
+              <div class="field">
+                <label class="field-label" for="import-answer-mode">答案识别方式</label>
+                <select class="input" id="import-answer-mode">
+                  <option value="auto">自动识别（推荐）</option>
+                  <option value="grid">答案速查表（离线 OCR）</option>
+                  <option value="detailed">带解析长图（离线 OCR）</option>
+                  <option value="vision">DeepSeek 视觉识别（需配置 Key）</option>
+                  <option value="text">手动粘贴答案文本</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="field" id="import-text-wrap" hidden>
+              <label class="field-label" for="import-answer-text">粘贴答案（支持连续字母 <code>CBDBB...</code>、<code>1.C 2.AC</code> 或 <code>1-5: CBDBB</code>）</label>
+              <textarea class="textarea" id="import-answer-text" rows="3" placeholder="例如：1.C 2.B 3.D 4.AC 或直接粘贴 CBDBBBDBAC..."></textarea>
+            </div>
+
+            <div class="import-actions">
+              <button class="btn btn-primary btn-lg" id="btn-run-preview" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                开始解析与校验
+              </button>
+              <span class="muted-text" id="import-ocr-hint">离线 OCR 就绪</span>
+            </div>
+          </div>
+
+          <!-- Step 2: Preview & Verify -->
+          <div id="import-preview-area" hidden>
+            <div class="card import-card">
+              <div class="card-head-row">
+                <div class="step-badge">2</div>
+                <h2 class="card-title">核对答案与校验结果</h2>
+                <span class="muted-text" id="preview-meta"></span>
+              </div>
+
+              <div class="validation-pills" id="validation-pills"></div>
+              <div class="warning-box" id="validation-warnings" hidden></div>
+
+              <!-- Stacked Original Answer Image -->
+              <div class="preview-image-block" id="preview-answer-images-wrap" hidden>
+                <div class="subhead-row">
+                  <span class="subhead">原始答案图片（点击可放大对照）</span>
+                </div>
+                <div class="preview-image-list" id="preview-answer-images"></div>
+              </div>
+
+              <!-- Interactive 10-column Answer Grid -->
+              <div class="answer-grid-wrap">
+                <div class="subhead-row">
+                  <span class="subhead">识别结果（点击任意格子可修改，支持多选）</span>
+                  <button class="btn btn-ghost btn-sm" id="btn-toggle-quick-paste" type="button">批量覆盖粘贴</button>
+                </div>
+                <div class="inline-paste-bar" id="inline-paste-bar" hidden>
+                  <input class="input" id="inline-paste-input" type="text" placeholder="粘贴连续字母如 CBDBB... 或 1.C 2.AC">
+                  <button class="btn btn-secondary btn-sm" id="btn-apply-inline-paste" type="button">应用到格子</button>
+                </div>
+                <div class="answer-check-grid" id="answer-check-grid"></div>
+              </div>
+            </div>
+
+            <!-- Step 3: Question Inspector -->
+            <div class="card import-card">
+              <div class="card-head-row">
+                <div class="step-badge">3</div>
+                <h2 class="card-title">题目预览与微调（共 <span id="preview-q-count">0</span> 题）</h2>
+                <button class="btn btn-ghost btn-sm" id="btn-toggle-all-preview-q" type="button">展开/收起全部</button>
+              </div>
+              <div class="preview-question-list" id="preview-question-list"></div>
+            </div>
+
+            <div class="sticky-commit-bar">
+              <div class="commit-info">
+                <strong id="commit-title-preview">未命名套卷</strong>
+                <span class="muted-text" id="commit-summary-preview"></span>
+              </div>
+              <div class="commit-buttons">
+                <button class="btn btn-ghost" id="btn-discard-preview" type="button">取消</button>
+                <button class="btn btn-primary btn-lg" id="btn-commit-import" type="button">确认无误，正式入库</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 3: STUDY / EXAM WORKBENCH ==================== -->
+      <section class="view" id="view-study">
+        <div class="study-toolbar">
+          <div class="study-toolbar-left">
+            <button class="btn btn-ghost btn-sm" id="btn-exit-study" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              返回
+            </button>
+            <div class="study-title-block">
+              <div class="study-paper-title" id="study-paper-title">加载中...</div>
+              <div class="study-mode-label" id="study-mode-label">练习模式</div>
+            </div>
+          </div>
+
+          <div class="study-toolbar-right">
+            <div class="exam-timer" id="exam-timer" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+              <span id="exam-timer-text">00:00</span>
+            </div>
+            <button class="btn btn-secondary btn-sm mobile-sheet-btn" id="btn-open-sheet" type="button">
+              答题卡 <span id="sheet-progress-mini">0/0</span>
+            </button>
+            <button class="btn btn-primary btn-sm" id="btn-submit-exam" type="button" hidden>交卷</button>
+          </div>
+        </div>
+
+        <div class="study-progress-track">
+          <div class="study-progress-fill" id="study-progress-fill"></div>
+        </div>
+
+        <!-- Workbench Grid -->
+        <div class="workbench-grid" id="workbench-grid">
+          <div class="question-column">
+            <article class="card question-card" id="question-card">
+              <div class="q-meta-row">
+                <div class="q-badges">
+                  <span class="q-no-badge" id="q-no-badge">第 1 题</span>
+                  <span class="type-badge" id="q-type-badge">单选</span>
+                  <span class="status-tag" id="q-wrong-tag" hidden>错题</span>
+                  <span class="page-tag" id="q-page-tag" hidden></span>
+                </div>
+                <div class="q-tools">
+                  <button class="tool-btn" id="btn-q-flag" type="button" title="标记存疑 (F)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
+                    <span>标疑</span>
+                  </button>
+                  <button class="tool-btn" id="btn-q-star" type="button" title="收藏本题 (S)">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                    <span>收藏</span>
+                  </button>
+                  <button class="tool-btn" id="btn-q-edit" type="button" title="编辑题目或补图">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                    <span>编辑</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="q-stem" id="q-stem"></div>
+              <div class="q-figures" id="q-figures" hidden></div>
+
+              <div class="options-list" id="options-list"></div>
+
+              <div class="multi-submit-row" id="multi-submit-row" hidden>
+                <span class="muted-text" id="multi-hint">多选题：请选择所有正确项后提交</span>
+                <button class="btn btn-primary" id="btn-multi-submit" type="button">提交答案 (Enter)</button>
+              </div>
+
+              <!-- Feedback Banner -->
+              <div class="verdict-banner" id="verdict-banner" hidden>
+                <div class="verdict-main" id="verdict-main"></div>
+                <div class="verdict-actions">
+                  <button class="btn btn-ghost btn-sm" id="btn-show-answer-img" type="button" hidden>查看答案原图</button>
+                  <button class="btn btn-ghost btn-sm" id="btn-toggle-wrongbook" type="button" hidden>移出错题本</button>
+                </div>
+              </div>
+
+              <div class="q-nav-row">
+                <button class="btn btn-secondary" id="btn-prev-q" type="button">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+                  上一题
+                </button>
+                <div class="kbd-hints">
+                  <kbd>A-F</kbd> 选择 · <kbd>←</kbd><kbd>→</kbd> 切题 · <kbd>S</kbd> 收藏 · <kbd>F</kbd> 标疑 · <kbd>E</kbd> AI解析
+                </div>
+                <button class="btn btn-primary" id="btn-next-q" type="button">
+                  下一题
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+                </button>
+              </div>
+            </article>
+
+            <!-- Explanations & Notes Panel (hidden during active exam) -->
+            <div class="study-panels" id="study-panels" hidden>
+              <!-- Official Explanation -->
+              <section class="card panel-card" id="official-explain-card" hidden>
+                <div class="panel-head">
+                  <h3 class="panel-title">官方 / 原图解析</h3>
+                </div>
+                <div class="prose" id="official-explain-body"></div>
+              </section>
+
+              <!-- DeepSeek AI Explanation -->
+              <section class="card panel-card ai-card" id="ai-explain-card">
+                <div class="panel-head">
+                  <div class="panel-title-group">
+                    <span class="ai-spark" aria-hidden="true">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg>
+                    </span>
+                    <h3 class="panel-title">DeepSeek AI 解析</h3>
+                    <span class="ai-model-tag" id="ai-used-model" hidden></span>
+                  </div>
+                  <div class="ai-controls">
+                    <select class="select-sm" id="ai-preset-select" aria-label="选择 DeepSeek 模型">
+                      <option value="flash-fast">Flash 极速</option>
+                      <option value="flash-think">Flash 深度思考</option>
+                      <option value="v4-pro">V4 Pro 强推理</option>
+                    </select>
+                    <button class="btn btn-primary btn-sm" id="btn-ai-explain" type="button">一键生成解析</button>
+                  </div>
+                </div>
+
+                <div class="ai-empty" id="ai-empty-state">
+                  <p>尚未生成 AI 解析。点击「一键生成解析」，自动拆解考点定位、正确原因、干扰项排除与备考口诀（生成后永久缓存在本机）。</p>
+                </div>
+
+                <div class="ai-loading" id="ai-loading-state" hidden>
+                  <span class="spinner"></span>
+                  <span id="ai-loading-text">正在调用 DeepSeek 生成 PMP 解析...</span>
+                </div>
+
+                <div class="ai-error" id="ai-error-state" hidden></div>
+
+                <div id="ai-result-wrap" hidden>
+                  <details class="reasoning-box" id="ai-reasoning-box" hidden>
+                    <summary>查看深度思考过程</summary>
+                    <div class="reasoning-content" id="ai-reasoning-content"></div>
+                  </details>
+                  <div class="prose ai-prose" id="ai-explain-body"></div>
+                  <div class="ai-footer">
+                    <button class="btn btn-ghost btn-sm" id="btn-ai-regenerate" type="button">重新生成</button>
+                    <button class="btn btn-ghost btn-sm" id="btn-ai-to-note" type="button">追加到我的笔记</button>
+                  </div>
+                </div>
+              </section>
+
+              <!-- Personal Note -->
+              <section class="card panel-card">
+                <div class="panel-head">
+                  <h3 class="panel-title">个人笔记与错因</h3>
+                  <span class="save-state" id="note-save-state">已同步</span>
+                </div>
+                <textarea class="textarea note-textarea" id="q-note-input" rows="3" placeholder="记录本题的 PMP 思维卡点、易混术语或自己的理解...（输入后自动保存）"></textarea>
+              </section>
+            </div>
+          </div>
+
+          <!-- Right Answer Sheet Rail -->
+          <aside class="sheet-rail" id="sheet-rail" aria-label="答题卡">
+            <div class="card sheet-card">
+              <div class="sheet-head">
+                <div>
+                  <h3 class="sheet-title">答题卡</h3>
+                  <p class="sheet-sub" id="sheet-summary-text">0 / 0</p>
+                </div>
+                <button class="icon-btn sheet-close-btn" id="btn-close-sheet" type="button" aria-label="关闭答题卡">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+              <div class="sheet-legend">
+                <span><i class="dot dot-correct"></i>正确</span>
+                <span><i class="dot dot-wrong"></i>错误</span>
+                <span><i class="dot dot-answered"></i>已答</span>
+                <span><i class="dot dot-flagged"></i>标疑</span>
+              </div>
+              <div class="sheet-grid" id="sheet-grid"></div>
+              <div class="sheet-actions" id="sheet-exam-actions" hidden>
+                <label class="checkbox-row">
+                  <input type="checkbox" id="chk-flagged-only">
+                  <span>只看标疑题</span>
+                </label>
+                <button class="btn btn-primary btn-block" id="btn-submit-exam-rail" type="button">交卷并查看成绩</button>
+              </div>
+            </div>
+          </aside>
+        </div>
+        <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
+
+        <!-- Exam Report View (shown inside Study view after exam submission) -->
+        <div class="exam-report" id="exam-report" hidden>
+          <div class="card report-hero">
+            <div class="score-ring-wrap">
+              <svg class="score-ring" viewBox="0 0 120 120">
+                <circle class="score-ring-bg" cx="60" cy="60" r="52"/>
+                <circle class="score-ring-fg" id="score-ring-fg" cx="60" cy="60" r="52" stroke-dasharray="326.7" stroke-dashoffset="326.7"/>
+              </svg>
+              <div class="score-ring-text">
+                <span class="score-num" id="report-accuracy">0%</span>
+                <span class="score-label">正确率</span>
+              </div>
+            </div>
+            <div class="report-details">
+              <h2 class="report-title" id="report-title">模考完成</h2>
+              <div class="report-stats-row">
+                <div><span class="muted-text">答对</span><strong class="text-success" id="report-correct">0</strong></div>
+                <div><span class="muted-text">答错</span><strong class="text-danger" id="report-wrong">0</strong></div>
+                <div><span class="muted-text">未答</span><strong id="report-unanswered">0</strong></div>
+                <div><span class="muted-text">用时</span><strong id="report-time">00:00</strong></div>
+              </div>
+              <div class="report-actions">
+                <button class="btn btn-primary" id="btn-report-retry-wrong" type="button">重做本次错题</button>
+                <button class="btn btn-secondary" id="btn-report-batch-ai" type="button">批量生成错题 AI 解析</button>
+                <button class="btn btn-ghost" id="btn-report-back" type="button">返回总览</button>
+              </div>
+              <p class="muted-text" id="report-batch-status" hidden></p>
+            </div>
+          </div>
+
+          <div class="card report-list-card">
+            <div class="card-head-row">
+              <h3 class="card-title">逐题复盘</h3>
+              <div class="filter-pills">
+                <button class="seg-btn is-active" data-report-filter="all" type="button">全部</button>
+                <button class="seg-btn" data-report-filter="wrong" type="button">仅看错题/未答</button>
+                <button class="seg-btn" data-report-filter="correct" type="button">仅看答对</button>
+              </div>
+            </div>
+            <div class="report-items" id="report-items"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== VIEW 4: WRONGBOOK & STARRED ==================== -->
+      <section class="view" id="view-wrongbook">
+        <div class="hero-row">
+          <div>
+            <h1 class="page-title">错题本与收藏</h1>
+            <p class="page-subtitle">错题连续答对 2 次将自动移出；支持按套卷筛选、关键词搜索与专项刷题。</p>
+          </div>
+          <button class="btn btn-primary" id="btn-practice-filtered" type="button">开始专项刷题</button>
+        </div>
+
+        <div class="card filter-card">
+          <div class="wb-tabs">
+            <button class="seg-btn is-active" data-wb-tab="wrong" type="button">错题本</button>
+            <button class="seg-btn" data-wb-tab="starred" type="button">收藏夹</button>
+            <button class="seg-btn" data-wb-tab="all" type="button">全部题库搜索</button>
+          </div>
+          <div class="wb-filters">
+            <select class="input" id="wb-paper-filter">
+              <option value="">全部套卷</option>
+            </select>
+            <input class="input wb-search" id="wb-search-input" type="search" placeholder="搜索题干、选项、考点或笔记关键词...">
+          </div>
+        </div>
+
+        <div class="wb-list" id="wb-list"></div>
+        <div class="empty-state" id="wb-empty" hidden>
+          <h3>当前筛选下没有题目</h3>
+          <p>切换筛选条件，或继续刷题积累错题与收藏。</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+  <!-- Settings & LAN Access Modal -->
+  <div class="modal-backdrop" id="modal-settings" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>设置与手机局域网访问</h3>
+        <button class="icon-btn" data-close-modal="modal-settings" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-block" id="settings-lan-block">
+          <div class="setting-label-row">
+            <strong>手机 / 平板局域网同刷</strong>
+            <span class="muted-text">需连接同一 Wi-Fi</span>
+          </div>
+          <div class="lan-url-list" id="lan-url-list"></div>
+        </div>
+
+        <div class="setting-block" id="settings-ai-block">
+          <div class="setting-label-row">
+            <strong>DeepSeek API 状态</strong>
+            <span class="status-pill" id="modal-ai-pill"><span class="status-dot"></span><span id="modal-ai-status">检测中</span></span>
+          </div>
+          <p class="muted-text small-text">推荐默认使用 <code>deepseek-flash</code>（极速且便宜，支持深度思考切换），难题再切 <code>deepseek-v4-pro</code>。在 Windows PowerShell 中执行以下命令设置环境变量后重启程序即可：</p>
+          <div class="code-copy-box">
+            <code id="env-cmd-code">[Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-你的密钥", "User")</code>
+            <button class="btn btn-secondary btn-sm" id="btn-copy-env-cmd" type="button">复制</button>
+          </div>
+        </div>
+
+        <div class="setting-block" id="settings-ai-default-block">
+          <div class="setting-label-row">
+            <strong>默认 AI 解析预设</strong>
+          </div>
+          <select class="input" id="setting-default-ai">
+            <option value="flash-fast">DeepSeek Flash（极速，推荐日常刷题）</option>
+            <option value="flash-think">DeepSeek Flash（深度思考，情景题拆解更细）</option>
+            <option value="v4-pro">DeepSeek V4 Pro（强推理，攻克疑难错题）</option>
+          </select>
+        </div>
+
+        <div class="setting-block" id="settings-static-block" hidden>
+          <div class="setting-label-row">
+            <strong>在线静态版说明</strong>
+            <span class="chip is-success">GitHub Pages</span>
+          </div>
+          <p class="muted-text small-text">当前站点为纯静态托管版本，不包含任何 API Key 或个人隐私数据。每位用户的错题本、收藏、笔记与模考成绩按 <strong>用户 ID</strong> 保存在各自浏览器本地，互不干扰。换设备时可通过右上角用户 ID 弹窗导出/导入「进度同步码」。</p>
+        </div>
+
+        <div class="setting-block" id="settings-env-block">
+          <div class="setting-label-row">
+            <strong>运行环境信息</strong>
+          </div>
+          <div class="info-kv">
+            <span>离线 OCR 引擎</span>
+            <code id="modal-ocr-engine">—</code>
+          </div>
+          <div class="info-kv">
+            <span>默认扫描目录</span>
+            <code id="modal-scan-dir">—</code>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- User Profile & Sync Code Modal (Static Mode) -->
+  <div class="modal-backdrop" id="modal-user" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>用户 ID 与进度同步</h3>
+        <button class="icon-btn" data-close-modal="modal-user" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-block">
+          <div class="setting-label-row">
+            <strong>当前用户 ID</strong>
+            <span class="muted-text small-text" style="margin:0;">不同 ID 的错题与笔记完全独立</span>
+          </div>
+          <div class="folder-bar">
+            <input class="input" id="user-id-input" type="text" maxlength="32" placeholder="输入昵称或编号，如 myles、alice">
+            <button class="btn btn-primary" id="btn-switch-user" type="button">切换 / 新建</button>
+          </div>
+          <div class="user-list" id="user-local-list"></div>
+          <div class="lan-url-row" style="margin-top:4px;">
+            <code id="user-share-url">—</code>
+            <button class="btn btn-secondary btn-sm" id="btn-copy-user-url" type="button">复制专属链接</button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <div class="setting-label-row">
+            <strong>导出进度（跨设备同步）</strong>
+          </div>
+          <p class="muted-text small-text">把当前用户 ID 的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" id="btn-export-sync-code" type="button">生成并复制同步码</button>
+            <button class="btn btn-ghost btn-sm" id="btn-export-sync-file" type="button">下载 JSON 备份</button>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <div class="setting-label-row">
+            <strong>导入进度</strong>
+          </div>
+          <textarea class="textarea" id="import-sync-textarea" rows="3" placeholder="在此粘贴从其他设备导出的同步码（以 PMP1: 开头）或 JSON..."></textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-primary btn-sm" id="btn-import-sync-code" type="button">导入并覆盖当前用户</button>
+            <label class="btn btn-secondary btn-sm upload-inline-btn">
+              <input type="file" id="input-import-sync-file" accept=".json,application/json,text/plain" hidden>
+              从文件导入
+            </label>
+          </div>
+        </div>
+
+        <div class="setting-block">
+          <div class="setting-label-row">
+            <strong>重置当前用户记录</strong>
+            <button class="btn btn-danger-ghost btn-sm" id="btn-reset-user-data" type="button">清空本 ID 数据</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Question Edit Modal -->
+  <div class="modal-backdrop" id="modal-edit-q" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h3 id="edit-q-modal-title">编辑题目</h3>
+        <button class="icon-btn" data-close-modal="modal-edit-q" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="import-options-grid">
+          <div class="field">
+            <label class="field-label" for="edit-q-type">题型</label>
+            <select class="input" id="edit-q-type">
+              <option value="single">单选题</option>
+              <option value="multi">多选题</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="field-label">正确答案（点击切换）</label>
+            <div class="answer-toggle-group" id="edit-q-answer-toggles"></div>
+          </div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="edit-q-stem">题干</label>
+          <textarea class="textarea" id="edit-q-stem" rows="4"></textarea>
+        </div>
+        <div class="field">
+          <label class="field-label">选项</label>
+          <div class="edit-options-wrap" id="edit-options-wrap"></div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="edit-q-official">官方 / 原图解析</label>
+          <textarea class="textarea" id="edit-q-official" rows="3"></textarea>
+        </div>
+        <div class="field">
+          <label class="field-label">题干配图（图表 / 网络图）</label>
+          <div class="edit-fig-list" id="edit-fig-list"></div>
+          <label class="btn btn-secondary btn-sm upload-inline-btn">
+            <input type="file" id="edit-fig-upload" accept="image/*" hidden>
+            上传配图
+          </label>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="modal-edit-q" type="button">取消</button>
+        <button class="btn btn-primary" id="btn-save-edit-q" type="button">保存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Answer Cell Picker Popover / Modal -->
+  <div class="modal-backdrop" id="modal-cell-edit" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3 id="cell-edit-title">修改第 1 题答案</h3>
+        <button class="icon-btn" data-close-modal="modal-cell-edit" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text small-text">点击选中或取消选项，支持多选（选中 ≥2 项会自动切换为多选题）。</p>
+        <div class="cell-letter-grid" id="cell-letter-grid"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" id="btn-cell-clear" type="button">清空</button>
+        <button class="btn btn-primary" id="btn-cell-done" type="button">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Exam Start Config Modal -->
+  <div class="modal-backdrop" id="modal-exam-config" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h3>开始模拟考试</h3>
+        <button class="icon-btn" data-close-modal="modal-exam-config" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text" id="exam-config-desc">模考期间隐藏答案与解析，交卷后统一出分并记录错题。</p>
+        <div class="field">
+          <label class="field-label" for="exam-duration-min">考试时长（分钟）</label>
+          <input class="input" id="exam-duration-min" type="number" min="5" max="300" step="5" value="40">
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-ghost" data-close-modal="modal-exam-config" type="button">取消</button>
+        <button class="btn btn-primary" id="btn-confirm-start-exam" type="button">立即开始</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox -->
+  <div class="lightbox" id="lightbox" hidden>
+    <button class="lightbox-close" id="btn-lightbox-close" type="button" aria-label="关闭预览">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <img id="lightbox-img" src="" alt="原图放大预览">
+  </div>
+
+  <!-- Toast Stack -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

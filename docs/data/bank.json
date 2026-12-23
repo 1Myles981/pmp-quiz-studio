@@ -1,0 +1,708 @@
+{
+  "schema_version": 1,
+  "exported_at": "2026-12-23T06:35:07+00:00",
+  "papers": [
+    {
+      "id": 1,
+      "title": "第一次课后模拟题（30 题）",
+      "source_pdf_name": "第01次课后模拟题（30题）（题目）.pdf",
+      "answer_images": [
+        "./media/paper_1/answer_1.png"
+      ],
+      "question_count": 30,
+      "created_at": "2026-12-23T06:19:04+00:00"
+    }
+  ],
+  "questions": [
+    {
+      "id": 1,
+      "paper_id": 1,
+      "q_no": 1,
+      "question_type": "single",
+      "stem": "一位成功的项目经理加入一个由各部门顶尖人才组成的战略项目。然而这些高绩效成员不断被其职能经理分心打扰，影响了质量与生产率。项目经理应如何让团队重回正轨？",
+      "stem_images": [],
+      "options": {
+        "A": "要求成员把所有来自职能经理的要求转给项目经理",
+        "B": "向同级同行征询应对建议",
+        "C": "与职能经理会面讨论团队成员的分配安排",
+        "D": "要求对职能经理开展矩阵组织运作培训"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 1
+    },
+    {
+      "id": 2,
+      "paper_id": 1,
+      "q_no": 2,
+      "question_type": "single",
+      "stem": "项目经理被赋予交付一个高关注度项目的责任，并清楚项目在预算与时间上有制约。职能经理无法提供所需人力资源。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "拒绝该项目",
+        "B": "就资源进行协商",
+        "C": "外包外部资源",
+        "D": "上报给项目发起人"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 1
+    },
+    {
+      "id": 3,
+      "paper_id": 1,
+      "q_no": 3,
+      "question_type": "single",
+      "stem": "项目经理被指派负责某项目并从 PMO 收到项目章程，该文件对客户请求表述清晰。在项目范围管理过程中，部分需求似与章程所述不同。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "对影响较小的范围变更直接修改项目基准",
+        "B": "采用焦点小组与头脑风暴收集更多范围细节",
+        "C": "在配置管理计划中登记变更并提交变更控制委员会（CCB）",
+        "D": "向发起人说明这些请求可能危及项目进度与成本"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 1
+    },
+    {
+      "id": 4,
+      "paper_id": 1,
+      "q_no": 4,
+      "question_type": "single",
+      "stem": "项目章程刚获批，发起人已同意推进项目。项目集经理确认，所需的一项关键资源同时被另一项目需要，这将影响项目交付。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "向该关键资源支付加班费，在工作时间之外完成工作",
+        "B": "与另一项目的项目经理开会，寻找对两个项目都可行的资源优化方案",
+        "C": "与客户沟通，看能否因资源可用性推迟交付截止日期",
+        "D": "与项目集经理沟通，将本项目置于其他项目之上以获取关键资源"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 1
+    },
+    {
+      "id": 5,
+      "paper_id": 1,
+      "q_no": 5,
+      "question_type": "single",
+      "stem": "某项目经理负责一个新的开发项目群，用于自动化部分技术职能。项目启动会上，项目经理提出需要一名技术架构师在中等强度上支持项目。发起人告知，现有一名技术架构师拥有宝贵知识，但已被分派在项目组合层面。为确保项目成功，项目经理对该架构师角色应采用哪种投入模式？",
+      "stem_images": [],
+      "options": {
+        "A": "新聘一名仅服务本项目的技术架构师",
+        "B": "共用现有架构师，使其在本项目与其他项目之间分配投入",
+        "C": "新聘一名在本项目与其他项目之间共用的架构师",
+        "D": "把现有架构师改为仅服务本项目"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 1
+    },
+    {
+      "id": 6,
+      "paper_id": 1,
+      "q_no": 6,
+      "question_type": "single",
+      "stem": "在编制项目效益管理计划时，项目经理收到部分干系人的意见，认为该项目对公司价值很小。项目经理下一步应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "使用组织过程资产",
+        "B": "与全体干系人一起审查商业论证",
+        "C": "将相互冲突的干系人关切告知发起人",
+        "D": "将干系人意见记录在干系人参与计划中"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 2
+    },
+    {
+      "id": 7,
+      "paper_id": 1,
+      "q_no": 7,
+      "question_type": "single",
+      "stem": "项目管理办公室（PMO）近期引入了一些敏捷实践。某迭代期间，一位业务侧关键干系人对项目文档库中的效益管理计划提出质疑，称部分效益尚未更新。项目经理首先应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "更新风险登记册以登记该问题",
+        "B": "查阅问题日志中关于该质疑的记录",
+        "C": "修订效益管理计划",
+        "D": "核查文档库以确认是否存在不一致"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 2
+    },
+    {
+      "id": 8,
+      "paper_id": 1,
+      "q_no": 8,
+      "question_type": "single",
+      "stem": "一个为大学开发企业资源规划（ERP）系统的项目正在进行中。系统应通过数字化和消除人为错误改进业务流程，并为终端用户提供简化、便捷的服务。项目经理应怎么做，以确保实现预期业务价值？",
+      "stem_images": [],
+      "options": {
+        "A": "评估每个变更请求，并每次评审商业论证。",
+        "B": "持续对照商业论证评估可交付成果。",
+        "C": "在生命周期结束时对照商业论证评估可交付成果。",
+        "D": "评估客户反馈，并每次评审商业论证。"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 2
+    },
+    {
+      "id": 9,
+      "paper_id": 1,
+      "q_no": 9,
+      "question_type": "single",
+      "stem": "某大型软件开发项目的团队已错过 West 里程碑的交付日期。项目治理规定，里程碑未达成时须向包括项目经理主管在内的干系人发出正式通报，而项目经理担心这会令团队形象受损。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "就未达成的里程碑发出正式通报",
+        "B": "推迟通报，待团队赶回进度后再发",
+        "C": "与发起人开会决定是否发出正式通报",
+        "D": "不发正式通报，只与主管私下沟通"
+      },
+      "answer": [
+        "A"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 2
+    },
+    {
+      "id": 10,
+      "paper_id": 1,
+      "q_no": 10,
+      "question_type": "single",
+      "stem": "某大型软件交付项目的项目经理正在定稿项目治理安排。他希望实施若干与组织项目管理办公室（PMO）相关政策不一致的程序，并认为鉴于技术独特，项目治理中提出的程序对本项目确有必要。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "发动干系人修改 PMO 的政策",
+        "B": "按自己的治理方案推进并通报 PMO",
+        "C": "与 PMO 讨论拟议的变更",
+        "D": "放弃原程序，遵循 PMO 的政策"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 2
+    },
+    {
+      "id": 11,
+      "paper_id": 1,
+      "q_no": 11,
+      "question_type": "single",
+      "stem": "项目管理办公室（PMO）主任发现，负责软件开发项目的项目经理在将代码部署到生产环境之前，未能一致地征求网络安全与运营等其他部门负责人的批准。PMO 主任请项目经理为这一问题制定解决方案。项目经理应该做什么来解决这个问题？",
+      "stem_images": [],
+      "options": {
+        "A": "制定新政策，要求项目经理在部署代码前给部门负责人发邮件",
+        "B": "建立每日站会并邀请部门负责人参加，使其了解即将发布的代码",
+        "C": "向部门负责人提供一个电话会议号码，供其在代码部署后表达关切",
+        "D": "建立由各部门负责人组成的企业治理结构，制定代码发布政策"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 3
+    },
+    {
+      "id": 12,
+      "paper_id": 1,
+      "q_no": 12,
+      "question_type": "single",
+      "stem": "在 PMO 的项目状态通报中，CEO 担忧所有项目状态在无预警情况下由绿骤变红。高层习惯阅读传统的进度与成本报告，并希望继续看到此类信息。PMO 应如何改进项目健康度报告方式？",
+      "stem_images": [],
+      "options": {
+        "A": "开展根本原因分析，查明项目状态为何迅速恶化",
+        "B": "探索以敏捷进展为输入，报告挣值（EV）关键绩效指标（KPI）",
+        "C": "要求项目经理以看板形式报告项目",
+        "D": "要求项目群经理在呈报状态报告时更准确"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 3
+    },
+    {
+      "id": 13,
+      "paper_id": 1,
+      "q_no": 13,
+      "question_type": "single",
+      "stem": "某项目经理在公司采用多种交付方法的环境中与团队交付项目。他对项目管理办公室（PMO）当前建议的沟通渠道感到担忧，因为部分信息传到成员手中耗时过长，已对交付造成负面影响。今后应如何避免此情形？",
+      "stem_images": [],
+      "options": {
+        "A": "本交付结束前沿用现有方式，并在回顾会上提出新方式",
+        "B": "查阅公司企业层面的政策与框架并告知项目团队成员",
+        "C": "告知发起人项目经理将采用自己的沟通模式以确保按期交付",
+        "D": "与项目团队就合适的协作方式达成一致，确保信息随时共享"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 3
+    },
+    {
+      "id": 14,
+      "paper_id": 1,
+      "q_no": 14,
+      "question_type": "single",
+      "stem": "作为 PMO 负责人，你将收到所有重大项目的绩效报告。你决定为项目经理制定绩效报告准则，下列哪项要求最恰当？",
+      "stem_images": [],
+      "options": {
+        "A": "收集关于交付物状态的工作绩效信息",
+        "B": "提供用于项目预测的挣值数据",
+        "C": "针对不同受众提供适当层级的信息",
+        "D": "侧重成本与进度偏差，而非范围、资源、质量与风险"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 3
+    },
+    {
+      "id": 15,
+      "paper_id": 1,
+      "q_no": 15,
+      "question_type": "single",
+      "stem": "某公司 CEO 刚参加完关于人工智能（AI）应用的会议，希望项目经理在组织中实施该技术。项目经理首先应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "开始编制商业论证",
+        "B": "开展 SWOT 分析",
+        "C": "让干系人参与并分配资源",
+        "D": "向干系人收集需求"
+      },
+      "answer": [
+        "A"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 3
+    },
+    {
+      "id": 16,
+      "paper_id": 1,
+      "q_no": 16,
+      "question_type": "single",
+      "stem": "项目经理正领导一个软件开发项目。第二个冲刺期间，公司人工智能（AI）政策发生变更：现在允许使用组织自有的生成式 AI 模型，软件开发团队可借其提升编码效率。项目经理首先应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "在实施变更前安排所需培训。",
+        "B": "评估变更的影响，了解所涉及的风险。",
+        "C": "与干系人会面，就该变更取得共识。",
+        "D": "启动变更管理流程以立即采取行动。"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 4
+    },
+    {
+      "id": 17,
+      "paper_id": 1,
+      "q_no": 17,
+      "question_type": "single",
+      "stem": "项目经理负责一个用 AI 优化网游内容审核流程的项目。发起人期望通过该优化实现成本节约。项目经理甄选了几家 AI 技术供应商，并与团队做出最终决策。新 AI 功能上线后，一位关键干系人质疑团队为何不开发定制 AI 模块以长期节省资金。项目经理应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "要求团队估算改用定制 AI 模型重新实现该功能的成本。",
+        "B": "审阅项目文档，确认实施已遵循既定需求。",
+        "C": "请供应商就长期潜在节约做一次汇报。",
+        "D": "与高层管理合作，发起实施定制 AI 模型的变更请求。"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 4
+    },
+    {
+      "id": 18,
+      "paper_id": 1,
+      "q_no": 18,
+      "question_type": "single",
+      "stem": "项目经理正在做一个营销类手机应用开发项目。应用最近上线了一项允许用户上传照片的新功能。内容审核员负责审核照片，但管理层担心人为差错风险。管理层建议引入第三方人工智能（AI）工具辅助。项目经理应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "评估使用 AI 工具辅助内容审核的成本和准确性。",
+        "B": "复核与内容审核相关的风险管理计划，确保计划是最新的。",
+        "C": "要求 AI 工具供应商介绍其内容审核方面的产品细节。",
+        "D": "开展风险分析，了解与内容审核相关问题发生的可能性和影响。"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 4
+    },
+    {
+      "id": 19,
+      "paper_id": 1,
+      "q_no": 19,
+      "question_type": "single",
+      "stem": "一家公益组织考虑在全国 100 所中学采用人工智能（AI）技术。与各校完成需求评估后，项目经理意识到内部缺乏此类 AI 技术专长。项目经理下一步应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "新聘一位具备领域知识的高级项目经理负责交付。",
+        "B": "结合主要干系人的意见排定工作优先级。",
+        "C": "提议把项目部分工作外包给第三方供应商。",
+        "D": "与主要干系人识别价值构成部分。"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 4
+    },
+    {
+      "id": 20,
+      "paper_id": 1,
+      "q_no": 20,
+      "question_type": "single",
+      "stem": "某项目经理正为公司级人工智能（AI）软件实施项目群建立项目管理办公室（PMO）。作为 PMO 任务之一，部分干系人需要帮助以学会如何处理棘手情形。项目经理应采用哪项活动来培训这些干系人？",
+      "stem_images": [],
+      "options": {
+        "A": "合同谈判",
+        "B": "团队评估",
+        "C": "导师辅导与教练（mentoring and coaching）",
+        "D": "在岗培训"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 4
+    },
+    {
+      "id": 21,
+      "paper_id": 1,
+      "q_no": 21,
+      "question_type": "single",
+      "stem": "项目经理正在为项目建立第一个基线时，收到一位职能经理发来的变更请求。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "申请变更控制委员会（CCB）的正式批准",
+        "B": "与该职能经理及相关方讨论",
+        "C": "立即拒绝该职能经理的变更请求",
+        "D": "分析该变更请求对项目的影响"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 5
+    },
+    {
+      "id": 22,
+      "paper_id": 1,
+      "q_no": 22,
+      "question_type": "single",
+      "stem": "项目经理在一家矩阵型组织中管理一个内部软件开发项目，旨在减少公司内部追踪系统中的冲突。开发期间，项目经理获悉软件必须应对政府会计要求的一项意外变化。开发团队未增加成本即完成了该项变更，但项目经理发现测试成本开始超出测试预算。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "请项目发起人从应急储备中拨款以支付额外测试费用",
+        "B": "进行成本效益分析，判断是否可从开发团队调拨资金",
+        "C": "通过治理流程向成本基准提交变更请求，以获取额外测试资金",
+        "D": "更新估算依据与成本管理计划，以跟踪测试所需的额外资金"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 5
+    },
+    {
+      "id": 23,
+      "paper_id": 1,
+      "q_no": 23,
+      "question_type": "single",
+      "stem": "某项目阶段关口评审会上发现，一项交付物需采取纠正措施才能满足项目质量要求。项目经理首先应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "更新风险登记册，并实施已批准的质量偏差风险应对计划",
+        "B": "找出对该交付物负责的资源，并要求制定团队发展计划",
+        "C": "更新问题日志，识别相关干系人，并为纠正措施分派资源",
+        "D": "提交变更请求以修改该交付物的项目质量要求"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 5
+    },
+    {
+      "id": 24,
+      "paper_id": 1,
+      "q_no": 24,
+      "question_type": "single",
+      "stem": "项目早期的风险评审会议上，团队指出一名关键成员有可能在某个关键工作包实施期间请假。遗憾的是，该成员目前是唯一具备完成这项工作知识的资源，尽管其他人经培训也能胜任。项目经理应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "为初级成员建立长期培训计划。",
+        "B": "在成员间重新分派任务，让他们分担工作量。",
+        "C": "要求成员记录所有任务的知识资产。",
+        "D": "确保成员在整个项目中协作共享知识。"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 5
+    },
+    {
+      "id": 25,
+      "paper_id": 1,
+      "q_no": 25,
+      "question_type": "single",
+      "stem": "项目经理正在内部为项目招募资源。该项目富有挑战性，需要与公司业务所在的多个国家互动，成员通常需跨时区出差并长时间工作。由于是矩阵型组织，项目经理与职能经理商定提供特定资源，但这些资源因工作艰难而缺乏动力。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "将此列为风险，并增加时区延误储备，以确保执行期间资源不抱怨",
+        "B": "确保职能条线只提供能在此环境下正常工作的资源，并激励其为成功而努力",
+        "C": "与选定的资源会面，了解其期望以及如何预防这些冲突",
+        "D": "确保所有预分派资源与其时区对齐，并在执行期间跟踪团队士气"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 5
+    },
+    {
+      "id": 26,
+      "paper_id": 1,
+      "q_no": 26,
+      "question_type": "single",
+      "stem": "某职能经理抱怨未被纳入项目团队的决策。按沟通管理计划，他被邀请参加每次会议，并收到所有会议纪要副本，但他总找借口缺席。项目经理应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "安排与该职能经理的直接上级会面讨论此问题",
+        "B": "强制该职能经理参加会议并参与决策",
+        "C": "告知该职能经理会议决策必须被尊重和遵循",
+        "D": "与该职能经理举行一对一会谈，了解情况成因"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 6
+    },
+    {
+      "id": 27,
+      "paper_id": 1,
+      "q_no": 27,
+      "question_type": "single",
+      "stem": "某项目经理受命负责一家银行的数字化转型项目，该行文化保守、抗拒转型与创新。为支持转型，项目经理首先应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "提供数字化转型指南，并说明变革不可避免",
+        "B": "请银行高管正式宣布项目经理的领导身份",
+        "C": "为干系人安排适当的培训，使其理解变革的目的",
+        "D": "聘请数字化转型专家并指派其为变革推动者"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 6
+    },
+    {
+      "id": 28,
+      "paper_id": 1,
+      "q_no": 28,
+      "question_type": "single",
+      "stem": "某数字化转型项目的项目经理已获得项目的业务需求。收集需求时发现，现有资源无法交付全部需求，但部分需求已足以产生业务价值。项目预算固定，项目经理下一步应该做什么？",
+      "stem_images": [],
+      "options": {
+        "A": "依据可用资源制定项目计划，完成后再提交变更请求",
+        "B": "召集全体干系人，就一个更小、更可行的项目范围提出建议",
+        "C": "识别技术需求并请管理层聘用外部资源",
+        "D": "把问题记入问题日志，并建议提交缩减范围的变更请求"
+      },
+      "answer": [
+        "B"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 6
+    },
+    {
+      "id": 29,
+      "paper_id": 1,
+      "q_no": 29,
+      "question_type": "single",
+      "stem": "一个 AI 项目执行期间，负责开发可交付成果的各团队持续延误。这些团队无法获得共享资源，或依赖其他团队完成任务。项目经理首先应怎么做？",
+      "stem_images": [],
+      "options": {
+        "A": "更新沟通流程，避免障碍。",
+        "B": "与团队开会排定目标优先级，避免障碍。",
+        "C": "与相关团队开会，识别根本原因。",
+        "D": "使用项目管理工具识别瓶颈。"
+      },
+      "answer": [
+        "C"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 6
+    },
+    {
+      "id": 30,
+      "paper_id": 1,
+      "q_no": 30,
+      "question_type": "single",
+      "stem": "某镇拟建社区中心，并任命了项目经理。已选定场地，完成了全部必要审批与治理流程。项目启动会上才发现，未征询当地一个农民团体的意见——该团体在此场地举办月度集市。项目经理应如何推进项目？",
+      "stem_images": [],
+      "options": {
+        "A": "继续建设中心，因为无需征询农民团体。",
+        "B": "记录一项与农民团体可能给项目带来影响相关的风险。",
+        "C": "请项目发起人就业务损失与农民团体协商补偿。",
+        "D": "与包括农民团体在内的所有干系人讨论项目目标，并复核其需求。"
+      },
+      "answer": [
+        "D"
+      ],
+      "official_explanation": "",
+      "ai_explanation": "",
+      "ai_reasoning": "",
+      "ai_model": "",
+      "answer_image": "./media/paper_1/answer_1.png",
+      "page_no": 6
+    }
+  ]
+}

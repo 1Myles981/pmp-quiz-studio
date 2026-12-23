@@ -1,0 +1,10 @@
+{
+  "name": "PMP 刷题工坊",
+  "short_name": "PMP刷题",
+  "description": "本地局域网 PMP 智能刷题、模考、错题本与 DeepSeek AI 解析应用",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#F6F5F0",
+  "theme_color": "#1D4ED8",
+  "lang": "zh-CN"
+}

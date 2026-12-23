@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+*.log
+
+# Local personal database and raw uploaded media
+data/quiz.db
+data/quiz.db-wal
+data/quiz.db-shm
+data/media/
+
+# Local environment secrets
+.env
+.env.*
