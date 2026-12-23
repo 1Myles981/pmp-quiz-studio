@@ -118,6 +118,7 @@ html, body {
   margin: 0;
   padding: 0;
   min-height: 100vh;
+  overflow-x: clip;
   background-color: var(--bg);
   background-image:
     radial-gradient(ellipse 68% 58% at 10% 8%, var(--ambient-a) 0%, transparent 62%),
@@ -159,6 +160,7 @@ code {
 
 .app-shell {
   min-height: 100vh;
+  overflow-x: clip;
   display: flex;
   flex-direction: column;
 }
@@ -2139,15 +2141,38 @@ kbd {
 }
 
 @media (max-width: 680px) {
-  .topbar { padding: 10px 10px 6px; }
-  .topbar-inner { height: 50px; padding: 0 6px 0 10px; gap: 6px; }
-  .brand-name { font-size: 13.5px; }
-  .nav-tab { padding: 6px 10px; font-size: 12px; }
+  .topbar { padding: 10px 12px 6px; }
+  .topbar-inner {
+    height: auto;
+    padding: 8px 10px;
+    border-radius: 22px;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    column-gap: 8px;
+  }
+  .brand { flex: 1; min-width: 0; }
+  .brand-name { font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .topbar-actions { margin-left: auto; gap: 4px; }
+  .nav-tabs {
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    min-width: 0;
+    justify-content: stretch;
+  }
+  .nav-tab {
+    flex: 1;
+    justify-content: center;
+    padding: 7px 8px;
+    font-size: 12.5px;
+    min-width: 0;
+  }
   .nav-tab svg { display: none; }
   .user-pill { height: 32px; padding: 0 10px; font-size: 12px; max-width: 118px; white-space: nowrap; }
   .icon-btn { width: 32px; height: 32px; }
 
-  .main-container { padding: 14px 12px 60px; }
+  .main-container { padding: 14px 12px 60px; max-width: 100%; }
+  .hero-row, .stats-grid, .paper-card, .question-card, .stat-card { min-width: 0; max-width: 100%; }
   .page-title { font-size: 23px; }
   .stats-grid { gap: 10px; }
   .stat-card { padding: 16px; border-radius: 22px; }
