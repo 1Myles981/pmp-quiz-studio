@@ -154,7 +154,8 @@ def list_papers(conn):
     rows = conn.execute("""
         SELECT p.*, count(CASE WHEN s.total_attempts > 0 THEN 1 END) AS practiced_questions,
                coalesce(sum(s.total_attempts), 0) AS total_attempts, coalesce(sum(s.correct_count), 0) AS correct_count,
-               coalesce(sum(s.in_wrongbook), 0) AS wrongbook_count, coalesce(sum(q.is_starred), 0) AS starred_count
+               coalesce(sum(s.in_wrongbook), 0) AS wrongbook_count, coalesce(sum(q.is_starred), 0) AS starred_count,
+               coalesce(sum(CASE WHEN q.ai_explanation != '' THEN 1 ELSE 0 END), 0) AS ai_explained_count
         FROM papers p LEFT JOIN questions q ON q.paper_id=p.id
         LEFT JOIN question_stats s ON s.question_id=q.id
         GROUP BY p.id ORDER BY p.id DESC

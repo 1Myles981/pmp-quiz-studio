@@ -317,6 +317,7 @@ def test_ai_missing_key_cache_refresh_and_thinking(client, paper, monkeypatch):
     for heading in ("考点定位", "正确选项解析", "干扰项排除", "PMP 备考口诀"):
         assert "### " + heading in payload["messages"][0]["content"]
     assert client.post(url, json={}).json["cached"] and len(calls) == 1
+    assert client.get("/api/papers").json["papers"][0]["ai_explained_count"] == 1
     monkeypatch.delenv("DEEPSEEK_BASE_URL")
     result = client.post(url, json={
         "model": "deepseek-v4-pro", "thinking": True, "reasoning_effort": "high", "force_refresh": True,

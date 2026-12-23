@@ -64,6 +64,12 @@
     // Static mode user
     userId: 'default',
 
+    // Batch AI modal
+    batchAiPaper: null,
+    batchAiQuestions: [],
+    batchAiRunning: false,
+    batchAiStopRequested: false,
+
     // Question editor
     editingQuestion: null,
     editingQuestionDraft: null,
@@ -798,7 +804,7 @@
             <div class="paper-tags">
               ${acc ? `<span class="chip is-success">正确率 ${acc}</span>` : '<span class="chip">未开始</span>'}
               ${wrong > 0 ? `<span class="chip is-danger">错题 ${wrong}</span>` : ''}
-              ${p.ai_explained_count ? `<span class="chip is-primary">AI解析 ${p.ai_explained_count}</span>` : ''}
+              ${p.ai_explained_count ? `<span class="chip is-primary">AI解析 ${p.ai_explained_count}/${total}</span>` : ''}
               ${p.last_exam_accuracy != null ? `<span class="chip is-warn">最近模考 ${Math.round(p.last_exam_accuracy)}%</span>` : ''}
             </div>
 
@@ -806,6 +812,7 @@
               <button class="btn btn-primary btn-sm" data-action="practice" data-id="${p.id}" type="button">${practiced > 0 && practiced < total ? '继续刷题' : '练习模式'}</button>
               <button class="btn btn-secondary btn-sm" data-action="exam" data-id="${p.id}" data-count="${total}" data-title="${escapeHtml(p.title)}" type="button">模拟考试</button>
               ${wrong > 0 ? `<button class="btn btn-ghost btn-sm" data-action="wrong" data-id="${p.id}" type="button">仅刷错题</button>` : ''}
+              ${IS_STATIC ? '' : `<button class="btn btn-ghost btn-sm" data-action="batch-ai" data-id="${p.id}" data-title="${escapeHtml(p.title)}" type="button">批量生成 AI 解析</button>`}
             </div>
           </article>`;
       })
@@ -1960,6 +1967,117 @@
     $('sheet-backdrop').hidden = true;
   }
 
+  // ==================== Batch AI Modal (Local Mode) ====================
+  function getBatchAiTargets() {
+    const scope = $('batch-ai-scope').value;
+    const qsList = state.batchAiQuestions || [];
+    if (scope === 'wrong') return qsList.filter((q) => q.stats?.in_wrongbook);
+    if (scope === 'all') return qsList;
+    return qsList.filter((q) => !q.ai_explanation);
+  }
+
+  function updateBatchAiDesc() {
+    if (!state.batchAiPaper) return;
+    const total = state.batchAiQuestions.length;
+    const cached = state.batchAiQuestions.filter((q) => !!q.ai_explanation).length;
+    const targets = getBatchAiTargets().length;
+    $('batch-ai-desc').textContent = `《${state.batchAiPaper.title}》共 ${total} 题，已缓存 AI 解析 ${cached} 题。当前范围预计调用 ${targets} 题。`;
+    $('btn-batch-ai-start').disabled = state.batchAiRunning || targets === 0;
+  }
+
+  async function openBatchAiModal(paperId, title) {
+    if (IS_STATIC) return;
+    try {
+      const res = await api(`/api/papers/${paperId}`);
+      state.batchAiPaper = res.paper || { id: paperId, title };
+      state.batchAiQuestions = res.questions || [];
+      state.batchAiRunning = false;
+      state.batchAiStopRequested = false;
+      $('batch-ai-preset').value = getDefaultAiPresetKey();
+      $('batch-ai-scope').value = 'missing';
+      $('batch-ai-progress-wrap').hidden = true;
+      $('btn-batch-ai-cancel').hidden = true;
+      $('btn-batch-ai-start').hidden = false;
+      $('btn-batch-ai-close').disabled = false;
+      updateBatchAiDesc();
+      openModal('modal-batch-ai');
+    } catch (e) {
+      toast(`读取试卷失败：${e.message}`, 'error');
+    }
+  }
+
+  async function runBatchAiModal() {
+    const targets = getBatchAiTargets();
+    if (!targets.length || state.batchAiRunning) return;
+    const presetKey = $('batch-ai-preset').value;
+    const preset = AI_PRESETS[presetKey] || AI_PRESETS['flash-fast'];
+    const forceRefresh = $('batch-ai-scope').value === 'all';
+
+    state.batchAiRunning = true;
+    state.batchAiStopRequested = false;
+    $('batch-ai-progress-wrap').hidden = false;
+    $('btn-batch-ai-start').hidden = true;
+    $('btn-batch-ai-cancel').hidden = false;
+    $('btn-batch-ai-close').disabled = true;
+    $('batch-ai-preset').disabled = true;
+    $('batch-ai-scope').disabled = true;
+
+    let succeeded = 0;
+    let failed = 0;
+    let stoppedMsg = '';
+
+    for (let i = 0; i < targets.length; i++) {
+      if (state.batchAiStopRequested) {
+        stoppedMsg = '已手动停止。';
+        break;
+      }
+      const q = targets[i];
+      $('batch-ai-status-text').textContent = `正在生成第 ${q.q_no} 题...`;
+      $('batch-ai-count-text').textContent = `${i} / ${targets.length}`;
+      $('batch-ai-bar').style.width = `${Math.round((i / targets.length) * 100)}%`;
+      try {
+        const res = await api(`/api/questions/${q.id}/ai-explain`, {
+          method: 'POST',
+          body: {
+            model: preset.model,
+            thinking: preset.thinking,
+            reasoning_effort: preset.reasoning_effort,
+            force_refresh: forceRefresh,
+          },
+        });
+        Object.assign(q, res.question);
+        succeeded += 1;
+      } catch (e) {
+        failed += 1;
+        if (e.code === 'missing_api_key') {
+          stoppedMsg = '未检测到 DEEPSEEK_API_KEY，请在系统环境变量中配置后重启 start.bat。';
+          break;
+        }
+        $('batch-ai-detail-text').textContent = `第 ${q.q_no} 题失败：${e.message}`;
+      }
+      const done = i + 1;
+      $('batch-ai-count-text').textContent = `${done} / ${targets.length}`;
+      $('batch-ai-bar').style.width = `${Math.round((done / targets.length) * 100)}%`;
+      $('batch-ai-detail-text').textContent = `成功 ${succeeded} 题 · 失败 ${failed} 题${stoppedMsg ? ' · ' + stoppedMsg : ''}`;
+    }
+
+    state.batchAiRunning = false;
+    $('batch-ai-status-text').textContent = stoppedMsg ? '已中断' : '批量生成完成';
+    $('batch-ai-detail-text').textContent = `成功 ${succeeded} 题 · 失败 ${failed} 题${stoppedMsg ? ' · ' + stoppedMsg : ' · 解析已缓存到本地数据库'}`;
+    $('btn-batch-ai-cancel').hidden = true;
+    $('btn-batch-ai-start').hidden = false;
+    $('btn-batch-ai-close').disabled = false;
+    $('batch-ai-preset').disabled = false;
+    $('batch-ai-scope').disabled = false;
+    updateBatchAiDesc();
+    loadDashboard();
+    if (!stoppedMsg && succeeded > 0) {
+      toast(`批量生成完成：成功 ${succeeded} 题${failed ? `，失败 ${failed} 题` : ''}`, 'success', 3500);
+    } else if (stoppedMsg) {
+      toast(stoppedMsg, 'error', 4000);
+    }
+  }
+
   // ==================== Question Edit Modal ====================
   function openEditQuestionModal(q) {
     state.editingQuestion = q;
@@ -2273,6 +2391,7 @@
       if (btn.dataset.action === 'practice') startPracticePaper(id, false);
       if (btn.dataset.action === 'wrong') startPracticePaper(id, true);
       if (btn.dataset.action === 'exam') openExamConfig(id, btn.dataset.title, Number(btn.dataset.count));
+      if (btn.dataset.action === 'batch-ai') openBatchAiModal(id, btn.dataset.title);
       if (btn.dataset.action === 'delete-paper') {
         if (!confirm(`确定删除《${btn.dataset.title}》及其全部做题记录吗？此操作不可撤销。`)) return;
         try {
@@ -2453,6 +2572,20 @@
     $('btn-confirm-start-exam').addEventListener('click', confirmStartExam);
     $('btn-submit-exam').addEventListener('click', confirmSubmitExam);
     $('btn-submit-exam-rail').addEventListener('click', confirmSubmitExam);
+
+    // Batch AI modal (local mode)
+    $('batch-ai-scope').addEventListener('change', updateBatchAiDesc);
+    $('btn-batch-ai-start').addEventListener('click', runBatchAiModal);
+    $('btn-batch-ai-cancel').addEventListener('click', () => {
+      state.batchAiStopRequested = true;
+      $('batch-ai-status-text').textContent = '正在停止...';
+    });
+    ['btn-batch-ai-close', 'btn-batch-ai-x'].forEach((id) =>
+      $(id).addEventListener('click', () => {
+        if (state.batchAiRunning) state.batchAiStopRequested = true;
+        loadDashboard();
+      })
+    );
 
     // Exam Report
     $('btn-report-back').addEventListener('click', () => switchView('dashboard'));
