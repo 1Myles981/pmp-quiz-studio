@@ -16,12 +16,33 @@ PRIVATE_NETWORKS = [IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12"
 
 
 def lan_urls(port):
+    primary = None
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("223.5.5.5", 80))
+            cand = IPv4Address(sock.getsockname()[0])
+            if any(cand in net for net in PRIVATE_NETWORKS):
+                primary = cand
+    except OSError:
+        pass
     try:
         addresses = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
     except OSError:
-        return []
-    ips = {IPv4Address(addr[4][0]) for addr in addresses}
-    return [f"http://{ip}:{port}" for ip in sorted(ips) if any(ip in net for net in PRIVATE_NETWORKS)]
+        addresses = []
+    ips = {IPv4Address(addr[4][0]) for addr in addresses if any(IPv4Address(addr[4][0]) in net for net in PRIVATE_NETWORKS)}
+    if primary is not None:
+        ips.add(primary)
+
+    def sort_key(ip):
+        if ip == primary:
+            return (0, int(ip))
+        if ip in PRIVATE_NETWORKS[2]:  # 192.168.0.0/16
+            return (1, int(ip))
+        if ip in PRIVATE_NETWORKS[0]:  # 10.0.0.0/8
+            return (2, int(ip))
+        return (3, int(ip))  # 172.16.0.0/12 (often WSL/Hyper-V virtual adapters)
+
+    return [f"http://{ip}:{port}" for ip in sorted(ips, key=sort_key)]
 
 
 def create_app(config=None):

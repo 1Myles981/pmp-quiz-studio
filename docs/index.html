@@ -640,9 +640,25 @@
           </div>
         </div>
 
+        <div class="setting-block" id="cloud-sync-block">
+          <div class="setting-label-row">
+            <strong>云端自动实时同步（推荐）</strong>
+            <span class="chip" id="cloud-sync-badge">未开启</span>
+          </div>
+          <p class="muted-text small-text">设置一个 <strong>4 位以上同步口令</strong>（不会出现在网址中）。在电脑和手机上输入相同的「用户 ID + 同步口令」，错题本、收藏、笔记和模考成绩会自动双向实时同步。</p>
+          <div class="folder-bar">
+            <input class="input" id="user-pin-input" type="password" autocomplete="off" minlength="4" maxlength="32" placeholder="输入 4~32 位同步口令">
+            <button class="btn btn-primary" id="btn-cloud-connect" type="button">开启 / 同步</button>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
+            <span class="muted-text small-text" id="cloud-sync-detail" style="margin:0;">尚未在本设备绑定口令</span>
+            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出本机同步</button>
+          </div>
+        </div>
+
         <div class="setting-block">
           <div class="setting-label-row">
-            <strong>导出进度（跨设备同步）</strong>
+            <strong>导出进度（离线备份）</strong>
           </div>
           <p class="muted-text small-text">把当前用户 ID 的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">

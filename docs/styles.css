@@ -285,6 +285,12 @@ code {
   border-color: var(--primary);
 }
 
+.user-pill.is-synced {
+  border-color: var(--success-border);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
 .user-list {
   display: flex;
   flex-wrap: wrap;

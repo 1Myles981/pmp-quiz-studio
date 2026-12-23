@@ -147,6 +147,9 @@ def export_static(
 
     shutil.copy2(static_dir / "styles.css", out_dir / "styles.css")
     shutil.copy2(static_dir / "app.js", out_dir / "app.js")
+    cloud_cfg = static_dir / "cloud_sync.json"
+    if cloud_cfg.is_file():
+        shutil.copy2(cloud_cfg, out_dir / "cloud_sync.json")
 
     manifest = json.loads((static_dir / "manifest.json").read_text(encoding="utf-8"))
     manifest["start_url"] = "./"

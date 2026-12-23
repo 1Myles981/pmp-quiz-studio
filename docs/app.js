@@ -10,7 +10,11 @@
   const STATIC_USERS_KEY = 'pmp_studio_v1::users';
   const STATIC_ACTIVE_USER_KEY = 'pmp_active_user_id';
   const STATIC_USER_PREFIX = 'pmp_studio_v1::user::';
+  const STATIC_PIN_PREFIX = 'pmp_studio_v1::pin::';
   let staticBankPromise = null;
+  let cloudConfigPromise = null;
+  let cloudPushTimer = null;
+  let cloudPullInFlight = false;
 
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
   const AI_PRESETS = {
@@ -61,8 +65,12 @@
     wbTab: 'wrong',
     wbItems: [],
 
-    // Static mode user
+    // Static mode user & cloud sync
     userId: 'default',
+    cloudConfig: null,
+    cloudStatus: 'off', // 'off' | 'syncing' | 'synced' | 'error'
+    cloudLastAt: '',
+    cloudError: '',
 
     // Batch AI modal
     batchAiPaper: null,
@@ -162,6 +170,221 @@
     if (!pill) return;
     pill.hidden = !IS_STATIC;
     $('user-pill-label').textContent = state.userId;
+    pill.classList.toggle('is-synced', state.cloudStatus === 'synced');
+    const aiPill = $('ai-status-pill');
+    const aiText = $('ai-status-text');
+    if (IS_STATIC && aiPill && aiText) {
+      if (state.cloudStatus === 'synced') {
+        aiPill.classList.remove('is-warn');
+        aiPill.classList.add('is-ok');
+        aiText.textContent = `用户：${state.userId} · 已云端同步`;
+      } else if (state.cloudStatus === 'syncing') {
+        aiPill.classList.remove('is-warn');
+        aiPill.classList.add('is-ok');
+        aiText.textContent = `用户：${state.userId} · 同步中...`;
+      } else if (state.cloudStatus === 'error') {
+        aiPill.classList.remove('is-ok');
+        aiPill.classList.add('is-warn');
+        aiText.textContent = `用户：${state.userId} · 同步异常`;
+      } else {
+        aiPill.classList.remove('is-ok');
+        aiPill.classList.add('is-warn');
+        aiText.textContent = `用户：${state.userId} · 点此开启云同步`;
+      }
+    }
+    updateCloudModalUI();
+  }
+
+  function pinStorageKey(uid = state.userId) {
+    return `${STATIC_PIN_PREFIX}${uid}`;
+  }
+
+  function getSavedPin(uid = state.userId) {
+    return localStorage.getItem(pinStorageKey(uid)) || '';
+  }
+
+  function setSavedPin(pin, uid = state.userId) {
+    if (pin) localStorage.setItem(pinStorageKey(uid), pin);
+    else localStorage.removeItem(pinStorageKey(uid));
+  }
+
+  function hasStoreData(store) {
+    if (!store || typeof store !== 'object') return false;
+    return (
+      Object.keys(store.stats || {}).length > 0 ||
+      Object.keys(store.meta || {}).length > 0 ||
+      (store.exams || []).length > 0
+    );
+  }
+
+  async function loadCloudConfig() {
+    if (!IS_STATIC) return null;
+    if (!cloudConfigPromise) {
+      cloudConfigPromise = fetch('./cloud_sync.json', { cache: 'no-store' })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          const cfg = await res.json();
+          return cfg && cfg.url && cfg.anon_key ? cfg : null;
+        })
+        .catch(() => null);
+    }
+    state.cloudConfig = await cloudConfigPromise;
+    return state.cloudConfig;
+  }
+
+  async function callSupabaseRpc(fnName, payload) {
+    const cfg = state.cloudConfig || (await loadCloudConfig());
+    if (!cfg) throw new Error('云同步服务未配置');
+    const res = await fetch(`${cfg.url.replace(/\/+$/, '')}/rest/v1/rpc/${fnName}`, {
+      method: 'POST',
+      headers: {
+        apikey: cfg.anon_key,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.message || data.error || `云同步请求失败 (${res.status})`);
+    return data;
+  }
+
+  function normalizeStorePayload(raw) {
+    if (!raw || typeof raw !== 'object') return emptyUserStore();
+    return {
+      stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : {},
+      meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
+      exams: Array.isArray(raw.exams) ? raw.exams : [],
+      next_exam_id: Number.isInteger(raw.next_exam_id) && raw.next_exam_id > 0 ? raw.next_exam_id : 1,
+    };
+  }
+
+  function timeNowShort() {
+    const d = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function updateCloudModalUI() {
+    const block = $('cloud-sync-block');
+    if (!block) return;
+    const badge = $('cloud-sync-badge');
+    const detail = $('cloud-sync-detail');
+    const disBtn = $('btn-cloud-disconnect');
+    const pin = getSavedPin();
+
+    if (state.cloudStatus === 'synced') {
+      badge.className = 'chip is-success';
+      badge.textContent = '已开启云同步';
+      detail.textContent = `最近同步：${state.cloudLastAt || '刚刚'}（自动保存）`;
+      disBtn.hidden = false;
+    } else if (state.cloudStatus === 'syncing') {
+      badge.className = 'chip is-primary';
+      badge.textContent = '同步中...';
+      detail.textContent = '正在与 Supabase 云端同步数据...';
+      disBtn.hidden = !pin;
+    } else if (state.cloudStatus === 'error') {
+      badge.className = 'chip is-danger';
+      badge.textContent = '同步异常';
+      detail.textContent = state.cloudError || '请检查网络或口令';
+      disBtn.hidden = !pin;
+    } else {
+      badge.className = 'chip';
+      badge.textContent = '未开启';
+      detail.textContent = '尚未在本设备绑定口令（仅保存在当前浏览器）';
+      disBtn.hidden = true;
+    }
+  }
+
+  function scheduleCloudPush(storeSnapshot, uid = state.userId) {
+    if (!IS_STATIC || !state.cloudConfig) return;
+    const pin = getSavedPin(uid);
+    if (!pin) return;
+    clearTimeout(cloudPushTimer);
+    state.cloudStatus = 'syncing';
+    updateUserPill();
+    cloudPushTimer = setTimeout(async () => {
+      cloudPushTimer = null;
+      try {
+        const res = await callSupabaseRpc('sync_save', {
+          p_user_id: uid,
+          p_pin: pin,
+          p_payload: storeSnapshot,
+        });
+        if (!res.ok) {
+          state.cloudStatus = 'error';
+          state.cloudError = res.error || '保存失败';
+        } else {
+          state.cloudStatus = 'synced';
+          state.cloudLastAt = timeNowShort();
+          state.cloudError = '';
+        }
+      } catch (err) {
+        state.cloudStatus = 'error';
+        state.cloudError = err.message || '网络异常';
+      }
+      updateUserPill();
+    }, 600);
+  }
+
+  async function pullCloudProgress(uid, pin, { interactive = false } = {}) {
+    if (cloudPullInFlight && !interactive) return false;
+    cloudPullInFlight = true;
+    state.cloudStatus = 'syncing';
+    state.cloudError = '';
+    updateUserPill();
+    try {
+      const res = await callSupabaseRpc('sync_load', { p_user_id: uid, p_pin: pin });
+      if (!res.ok) {
+        state.cloudStatus = 'error';
+        state.cloudError = res.error || '同步口令错误';
+        updateUserPill();
+        if (interactive) toast(state.cloudError, 'error');
+        return false;
+      }
+      const localStore = readUserStore(uid);
+      if (res.exists && res.payload && hasStoreData(res.payload)) {
+        const cloudStore = normalizeStorePayload(res.payload);
+        localStorage.setItem(userStorageKey(uid), JSON.stringify(cloudStore));
+        saveKnownUser(uid);
+        state.cloudStatus = 'synced';
+        state.cloudLastAt = timeNowShort();
+        setSavedPin(pin, uid);
+        updateUserPill();
+        if (state.view === 'dashboard') loadDashboard();
+        else if (state.view === 'wrongbook') loadWrongbook();
+        if (interactive) toast('已从云端同步最新进度', 'success');
+        return true;
+      }
+      // Either new cloud profile or cloud is empty while local has progress -> push local up.
+      const saveRes = await callSupabaseRpc('sync_save', {
+        p_user_id: uid,
+        p_pin: pin,
+        p_payload: localStore,
+      });
+      if (!saveRes.ok) {
+        state.cloudStatus = 'error';
+        state.cloudError = saveRes.error || '创建云端档案失败';
+        updateUserPill();
+        if (interactive) toast(state.cloudError, 'error');
+        return false;
+      }
+      setSavedPin(pin, uid);
+      state.cloudStatus = 'synced';
+      state.cloudLastAt = timeNowShort();
+      updateUserPill();
+      if (interactive) {
+        toast(hasStoreData(localStore) ? '已开启云同步并上传当前进度' : '已创建云端档案并开启自动同步', 'success');
+      }
+      return true;
+    } catch (err) {
+      state.cloudStatus = 'error';
+      state.cloudError = err.message || '连接云端失败';
+      updateUserPill();
+      if (interactive) toast(`云同步失败：${state.cloudError}`, 'error');
+      return false;
+    } finally {
+      cloudPullInFlight = false;
+    }
   }
 
   function userStorageKey(uid = state.userId) {
@@ -187,9 +410,10 @@
     }
   }
 
-  function writeUserStore(store, uid = state.userId) {
+  function writeUserStore(store, uid = state.userId, { skipCloud = false } = {}) {
     localStorage.setItem(userStorageKey(uid), JSON.stringify(store));
     saveKnownUser(uid);
+    if (!skipCloud) scheduleCloudPush(store, uid);
   }
 
   async function getStaticBank() {
@@ -516,6 +740,7 @@
 
   function openUserModal() {
     $('user-id-input').value = state.userId;
+    $('user-pin-input').value = getSavedPin();
     const base = window.location.href.split('?')[0].split('#')[0];
     $('user-share-url').textContent = `${base}?u=${encodeURIComponent(state.userId)}`;
     const users = Array.from(new Set([state.userId, ...getKnownUsers()]));
@@ -525,6 +750,7 @@
       )
       .join('');
     $('import-sync-textarea').value = '';
+    updateCloudModalUI();
     openModal('modal-user');
   }
 
@@ -533,12 +759,18 @@
     state.userId = next;
     localStorage.setItem(STATIC_ACTIVE_USER_KEY, next);
     saveKnownUser(next);
+    state.cloudStatus = getSavedPin(next) ? 'syncing' : 'off';
+    state.cloudLastAt = '';
+    state.cloudError = '';
     updateUserPill();
     const url = new URL(window.location.href);
     url.searchParams.set('u', next);
     window.history.replaceState({}, '', url.toString());
     closeModal('modal-user');
     toast(`已切换到用户：${next}`, 'success');
+    if (getSavedPin(next)) {
+      pullCloudProgress(next, getSavedPin(next), { interactive: false });
+    }
     if (state.view === 'wrongbook') loadWrongbook();
     else switchView('dashboard');
   }
@@ -698,14 +930,13 @@
       const ok = !!h.deepseek_configured;
       const pill = $('ai-status-pill');
       if (IS_STATIC) {
-        pill.classList.remove('is-warn');
-        pill.classList.add('is-ok', 'static-badge-readonly');
-        $('ai-status-text').textContent = `用户：${state.userId}（独立进度）`;
+        pill.classList.add('static-badge-readonly');
         $('settings-lan-block').hidden = true;
         $('settings-ai-block').hidden = true;
         $('settings-ai-default-block').hidden = true;
         $('settings-env-block').hidden = true;
         $('settings-static-block').hidden = false;
+        updateUserPill();
         return;
       }
       pill.classList.toggle('is-ok', ok);
@@ -2298,6 +2529,37 @@
     });
     $('btn-user-profile').addEventListener('click', openUserModal);
     $('btn-switch-user').addEventListener('click', () => switchStaticUser($('user-id-input').value));
+    $('btn-cloud-connect').addEventListener('click', async () => {
+      const uid = sanitizeUserId($('user-id-input').value);
+      const pin = $('user-pin-input').value.trim();
+      if (pin.length < 4 || pin.length > 32) {
+        return toast('同步口令长度需为 4~32 位', 'error');
+      }
+      if (uid !== state.userId) {
+        state.userId = uid;
+        localStorage.setItem(STATIC_ACTIVE_USER_KEY, uid);
+        saveKnownUser(uid);
+        const url = new URL(window.location.href);
+        url.searchParams.set('u', uid);
+        window.history.replaceState({}, '', url.toString());
+        const base = window.location.href.split('?')[0].split('#')[0];
+        $('user-share-url').textContent = `${base}?u=${encodeURIComponent(uid)}`;
+      }
+      await loadCloudConfig();
+      const ok = await pullCloudProgress(uid, pin, { interactive: true });
+      if (ok && state.view === 'dashboard') loadDashboard();
+    });
+    $('btn-cloud-disconnect').addEventListener('click', () => {
+      clearTimeout(cloudPushTimer);
+      cloudPushTimer = null;
+      setSavedPin('', state.userId);
+      state.cloudStatus = 'off';
+      state.cloudLastAt = '';
+      state.cloudError = '';
+      $('user-pin-input').value = '';
+      updateUserPill();
+      toast('已退出本设备云同步（云端数据仍保留）', 'info');
+    });
     $('user-local-list').addEventListener('click', (e) => {
       const chip = e.target.closest('[data-pick-user]');
       if (chip) switchStaticUser(chip.dataset.pickUser);
@@ -2735,20 +2997,32 @@
   }
 
   // ==================== Init ====================
-  function init() {
+  async function init() {
     if (IS_STATIC) {
       initStaticUser();
       qsa('[data-view="import"], #btn-go-import, #btn-empty-import').forEach((el) => {
         el.hidden = true;
       });
-      if (!new URLSearchParams(window.location.search).get('u') && !localStorage.getItem(STATIC_ACTIVE_USER_KEY)) {
-        setTimeout(() => toast('提示：点击右上角「default」可设置你的专属用户 ID，独立保存错题本', 'info', 4200), 600);
-      }
     }
     $('ai-preset-select').value = getDefaultAiPresetKey();
     bindEvents();
     loadHealth();
     loadDashboard();
+    if (IS_STATIC) {
+      const cfg = await loadCloudConfig();
+      const savedPin = getSavedPin();
+      if (cfg && savedPin) {
+        pullCloudProgress(state.userId, savedPin, { interactive: false });
+      } else if (cfg && !savedPin) {
+        setTimeout(() => toast('提示：点击右上角用户 ID 设置 4 位以上「同步口令」，即可手机电脑自动同步', 'info', 4600), 700);
+      }
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && state.cloudConfig && !cloudPushTimer && state.mode !== 'exam') {
+          const pin = getSavedPin();
+          if (pin) pullCloudProgress(state.userId, pin, { interactive: false });
+        }
+      });
+    }
   }
 
   init();
