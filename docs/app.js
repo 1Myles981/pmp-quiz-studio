@@ -51,6 +51,7 @@
     currentIndex: 0,
     practiceResults: {}, // qId -> { selected, is_correct, correct_answer }
     multiSelections: {}, // qId -> Set(letters)
+    eliminated: {}, // qId -> Set(letters) excluded by long-press / right-click
     examSession: null,
     examDraft: {}, // qNo or qId string -> array of letters (we key by q.id string AND keep compatibility)
     examFlagged: new Set(),
@@ -1584,6 +1585,7 @@
       state.currentIndex = 0;
       state.practiceResults = {};
       state.multiSelections = {};
+      state.eliminated = {};
       state.examSession = null;
       state.examReport = null;
       state.examFlagFilter = false;
@@ -1613,6 +1615,7 @@
     state.currentIndex = 0;
     state.practiceResults = {};
     state.multiSelections = {};
+    state.eliminated = {};
     state.examSession = null;
     state.examReport = null;
     state.examFlagFilter = false;
@@ -1642,6 +1645,7 @@
       state.studyPaperId = state.examConfigPaper.id;
       state.questions = res.questions || [];
       state.currentIndex = 0;
+      state.eliminated = {};
       state.examSession = res.session;
       state.examDraft = { ...(res.session.answers_draft || {}) };
       state.examFlagged = new Set((res.session.flagged || []).map((x) => Number(x)));
@@ -1783,13 +1787,16 @@
     const result = state.mode !== 'exam' ? state.practiceResults[q.id] : null;
     const examSel = state.mode === 'exam' ? new Set(getExamDraftFor(q)) : null;
     const multiSel = state.multiSelections[q.id] || new Set();
+    const elimSet = state.eliminated[q.id] || new Set();
     const opts = q.options || {};
     const keys = LETTERS.filter((k) => opts[k] !== undefined && opts[k] !== '');
 
     $('options-list').innerHTML = keys
       .map((k) => {
         const classes = ['opt-btn'];
+        const isElim = !result && elimSet.has(k);
         if (isMulti) classes.push('is-multi-opt');
+        if (isElim) classes.push('is-eliminated');
         if (state.mode === 'exam') {
           if (examSel.has(k)) classes.push('is-selected');
         } else if (result) {
@@ -1805,6 +1812,7 @@
           <button class="${classes.join(' ')}" type="button" data-opt="${k}" ${result ? 'disabled' : ''}>
             <span class="opt-letter">${k}</span>
             <span class="opt-text">${escapeHtml(opts[k])}</span>
+            ${isElim ? '<span class="opt-elim-tag">已排除</span>' : ''}
           </button>`;
       })
       .join('');
@@ -2861,9 +2869,102 @@
       if (q?.answer_image) openLightbox(q.answer_image);
     });
 
-    $('options-list').addEventListener('click', (e) => {
+    // Option click + long-press (420ms, scroll-safe) & right-click distractor elimination
+    let longPressTimer = null;
+    let longPressBtn = null;
+    let longPressStartX = 0;
+    let longPressStartY = 0;
+    let suppressNextOptClick = false;
+
+    const cancelLongPress = () => {
+      if (longPressTimer) {
+        clearTimeout(longPressTimer);
+        longPressTimer = null;
+      }
+      if (longPressBtn) {
+        longPressBtn.classList.remove('is-pressing');
+        longPressBtn = null;
+      }
+    };
+
+    const toggleEliminateOption = (letter) => {
+      const q = state.questions[state.currentIndex];
+      if (!q || (state.mode !== 'exam' && state.practiceResults[q.id])) return;
+      if (!state.eliminated[q.id]) state.eliminated[q.id] = new Set();
+      const set = state.eliminated[q.id];
+      const nowEliminated = !set.has(letter);
+      if (nowEliminated) {
+        set.add(letter);
+        // Deselect from multi-select or exam draft if the user excludes a currently chosen option.
+        if (state.mode === 'exam') {
+          const cur = getExamDraftFor(q).filter((x) => x !== letter);
+          setExamDraftFor(q, cur);
+        } else if (state.multiSelections[q.id]?.has(letter)) {
+          state.multiSelections[q.id].delete(letter);
+        }
+      } else {
+        set.delete(letter);
+      }
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        try { navigator.vibrate(12); } catch {}
+      }
+      renderCurrentQuestion();
+      renderAnswerSheet();
+      toast(nowEliminated ? `已排除选项 ${letter}（长按或右键恢复）` : `已恢复选项 ${letter}`, 'info', 1400);
+    };
+
+    const optListEl = $('options-list');
+    optListEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== undefined && e.button !== 0) return;
+      const btn = e.target.closest?.('[data-opt]');
+      if (!btn || btn.disabled) return;
+      cancelLongPress();
+      longPressBtn = btn;
+      longPressStartX = e.clientX || 0;
+      longPressStartY = e.clientY || 0;
+      btn.classList.add('is-pressing');
+      const opt = btn.dataset.opt;
+      longPressTimer = setTimeout(() => {
+        longPressTimer = null;
+        if (longPressBtn) {
+          longPressBtn.classList.remove('is-pressing');
+          longPressBtn = null;
+        }
+        suppressNextOptClick = true;
+        toggleEliminateOption(opt);
+      }, 420);
+    });
+    optListEl.addEventListener('pointermove', (e) => {
+      if (!longPressTimer) return;
+      const dx = (e.clientX || 0) - longPressStartX;
+      const dy = (e.clientY || 0) - longPressStartY;
+      if (dx * dx + dy * dy > 100) cancelLongPress();
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) =>
+      optListEl.addEventListener(ev, cancelLongPress)
+    );
+    optListEl.addEventListener('contextmenu', (e) => {
+      const btn = e.target.closest?.('[data-opt]');
+      if (!btn || btn.disabled) return;
+      e.preventDefault();
+      cancelLongPress();
+      toggleEliminateOption(btn.dataset.opt);
+    });
+    optListEl.addEventListener('click', (e) => {
+      if (suppressNextOptClick) {
+        suppressNextOptClick = false;
+        e.preventDefault();
+        return;
+      }
       const btn = e.target.closest('[data-opt]');
-      if (btn && !btn.disabled) handleOptionClick(btn.dataset.opt);
+      if (!btn || btn.disabled) return;
+      const q = state.questions[state.currentIndex];
+      const opt = btn.dataset.opt;
+      if (q && state.eliminated[q.id]?.has(opt) && (state.mode === 'exam' || !state.practiceResults[q.id])) {
+        toast(`选项 ${opt} 已排除，长按或右键可恢复`, 'info', 1400);
+        return;
+      }
+      handleOptionClick(opt);
     });
     $('btn-multi-submit').addEventListener('click', () => {
       const q = state.questions[state.currentIndex];

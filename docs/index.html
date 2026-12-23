@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#1D4ED8">
+  <meta name="theme-color" content="#eef2f8">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="PMP刷题">
   <title>PMP 刷题工坊</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=0b49e421">
+  <link rel="stylesheet" href="./styles.css?v=8779d44d">
   <script>
     (function () {
       try {
@@ -78,7 +78,6 @@
         <div class="hero-row">
           <div>
             <h1 class="page-title">备考总览</h1>
-            <p class="page-subtitle">题库与做题记录保存在本机 SQLite，支持局域网手机同刷与 DeepSeek 逐题解析。</p>
           </div>
           <div class="hero-actions">
             <span class="status-pill" id="ai-status-pill" title="点击查看配置说明">
@@ -144,7 +143,6 @@
         <div class="hero-row">
           <div>
             <h1 class="page-title">导入与快检</h1>
-            <p class="page-subtitle">自动提取 PDF 题目、图表与矢量示意图，离线 OCR 识别答案速查表或带解析长图。</p>
           </div>
         </div>
 
@@ -365,7 +363,7 @@
                   上一题
                 </button>
                 <div class="kbd-hints">
-                  <kbd>A-F</kbd> 选择 · <kbd>←</kbd><kbd>→</kbd> 切题 · <kbd>S</kbd> 收藏 · <kbd>F</kbd> 标疑 · <kbd>E</kbd> AI解析
+                  <kbd>A-F</kbd> 选择 · 长按/右键 排除 · <kbd>←</kbd><kbd>→</kbd> 切题 · <kbd>S</kbd> 收藏 · <kbd>F</kbd> 标疑 · <kbd>E</kbd> AI解析
                 </div>
                 <button class="btn btn-primary" id="btn-next-q" type="button">
                   下一题
@@ -519,7 +517,6 @@
         <div class="hero-row">
           <div>
             <h1 class="page-title">错题本与收藏</h1>
-            <p class="page-subtitle">错题连续答对 2 次将自动移出；支持按套卷筛选、关键词搜索与专项刷题。</p>
           </div>
           <button class="btn btn-primary" id="btn-practice-filtered" type="button">开始专项刷题</button>
         </div>
@@ -843,6 +840,6 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script>window.PMP_STATIC_MODE = true;</script>
-  <script src="./app.js?v=5ae1f467"></script>
+  <script src="./app.js?v=d569d977"></script>
 </body>
 </html>
