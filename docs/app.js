@@ -962,8 +962,11 @@
     }
   }
 
+  function renderBuildVersion() {
+    if ($('sync-build')) $('sync-build').textContent = build || '本地开发版';
+  }
+
   function openUserModal({ forceGate = false, mode } = {}) {
-    if ($('sync-build')) $('sync-build').textContent = build || '';
     const gate = IS_STATIC && (forceGate || !isStaticAuthenticated());
     $('user-id-input').value = state.userId || pendingUrlUser || '';
     $('user-pin-input').value = '';
@@ -2830,6 +2833,7 @@
 
     // Settings modal
     $('btn-settings').addEventListener('click', () => {
+      renderBuildVersion();
       loadHealth();
       $('setting-default-ai').value = getDefaultAiPresetKey();
       openModal('modal-settings');
@@ -3469,6 +3473,7 @@
       });
     }
     $('ai-preset-select').value = getDefaultAiPresetKey();
+    renderBuildVersion();
     bindEvents();
     loadHealth();
     if (!IS_STATIC || isStaticAuthenticated()) {
