@@ -137,9 +137,17 @@ def export_static(
     # Generate static index.html with relative paths and static-mode flag.
     js_version = hashlib.sha256((static_dir / "app.js").read_bytes()).hexdigest()[:8]
     css_version = hashlib.sha256((static_dir / "styles.css").read_bytes()).hexdigest()[:8]
+    icon_files = ("icon.svg", "icon-192.png", "icon-512.png", "apple-touch-icon.png")
+    icon_version = ""
+    if (static_dir / "icon-192.png").is_file():
+        icon_version = hashlib.sha256((static_dir / "icon-192.png").read_bytes()).hexdigest()[:8]
     html = (templates_dir / "index.html").read_text(encoding="utf-8")
     html = (
         html.replace('href="/static/manifest.json"', 'href="./manifest.json"')
+        .replace('href="/static/icon.svg"', f'href="./icon.svg?v={icon_version or css_version}"')
+        .replace('href="/static/icon-192.png"', f'href="./icon-192.png?v={icon_version or css_version}"')
+        .replace('src="/static/icon-192.png"', f'src="./icon-192.png?v={icon_version or css_version}"')
+        .replace('href="/static/apple-touch-icon.png"', f'href="./apple-touch-icon.png?v={icon_version or css_version}"')
         .replace('href="/static/styles.css"', f'href="./styles.css?v={css_version}"')
         .replace(
             '<script src="/static/app.js"></script>',
@@ -150,12 +158,19 @@ def export_static(
 
     shutil.copy2(static_dir / "styles.css", out_dir / "styles.css")
     shutil.copy2(static_dir / "app.js", out_dir / "app.js")
+    for icon_name in icon_files:
+        src_icon = static_dir / icon_name
+        if src_icon.is_file():
+            shutil.copy2(src_icon, out_dir / icon_name)
     cloud_cfg = static_dir / "cloud_sync.json"
     if cloud_cfg.is_file():
         shutil.copy2(cloud_cfg, out_dir / "cloud_sync.json")
 
     manifest = json.loads((static_dir / "manifest.json").read_text(encoding="utf-8"))
     manifest["start_url"] = "./"
+    for item in manifest.get("icons", []):
+        if isinstance(item.get("src"), str) and item["src"].startswith("/static/"):
+            item["src"] = "./" + item["src"][len("/static/"):]
     (out_dir / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )

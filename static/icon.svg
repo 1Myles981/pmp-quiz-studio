@@ -1,0 +1,93 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Luminous Apple cobalt / glacier diagonal backdrop -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#76C2FF"/>
+      <stop offset="46%" stop-color="#0B75E8"/>
+      <stop offset="100%" stop-color="#0A3A8C"/>
+    </linearGradient>
+    <!-- Subtle top-left caustic light refraction -->
+    <radialGradient id="glowTop" cx="22%" cy="16%" r="62%">
+      <stop offset="0%" stop-color="#D7EEFF" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#7CC4FF" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#0071E3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowBottom" cx="84%" cy="88%" r="52%">
+      <stop offset="0%" stop-color="#6FE3E0" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#0A3A8C" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Back frosted glass sheet -->
+    <linearGradient id="backCardGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.46"/>
+      <stop offset="100%" stop-color="#D6EAFF" stop-opacity="0.18"/>
+    </linearGradient>
+    <!-- Front liquid glass sheet -->
+    <linearGradient id="frontCardGrad" x1="12%" y1="4%" x2="88%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.9"/>
+      <stop offset="45%" stop-color="#EFF7FF" stop-opacity="0.62"/>
+      <stop offset="100%" stop-color="#C8E2FF" stop-opacity="0.34"/>
+    </linearGradient>
+    <!-- Specular rim stroke -->
+    <linearGradient id="rimGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.98"/>
+      <stop offset="50%" stop-color="#FFFFFF" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.75"/>
+    </linearGradient>
+    <!-- Checkmark crisp gradient -->
+    <linearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0071E3"/>
+      <stop offset="100%" stop-color="#0A46A8"/>
+    </linearGradient>
+    <filter id="cardShadow" x="-25%" y="-20%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#052157" flood-opacity="0.34"/>
+    </filter>
+    <filter id="checkGlow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0A3A8C" flood-opacity="0.22"/>
+    </filter>
+    <clipPath id="squircle">
+      <rect x="0" y="0" width="512" height="512" rx="116" ry="116"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#squircle)">
+    <!-- Base backdrop -->
+    <rect x="0" y="0" width="512" height="512" fill="url(#bgGrad)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#glowTop)"/>
+    <rect x="0" y="0" width="512" height="512" fill="url(#glowBottom)"/>
+
+    <!-- Soft background glass disc for spatial depth -->
+    <circle cx="386" cy="126" r="134" fill="#FFFFFF" fill-opacity="0.08"/>
+
+    <!-- Back translucent glass card (subtle offset for layered quiz-deck feel) -->
+    <g transform="translate(256 256) rotate(-7) translate(-256 -256)">
+      <rect x="128" y="106" width="256" height="300" rx="52"
+            fill="url(#backCardGrad)" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="3"/>
+    </g>
+
+    <!-- Front sculptural Liquid Glass card -->
+    <g filter="url(#cardShadow)">
+      <rect x="120" y="104" width="272" height="304" rx="56"
+            fill="url(#frontCardGrad)" stroke="url(#rimGrad)" stroke-width="3.5"/>
+    </g>
+
+    <!-- Inner top glass sheen band -->
+    <path d="M176 112 H336 C363 112 384 133 384 160 V182 C330 206 238 214 128 190 V160 C128 133 149 112 176 112 Z"
+          fill="#FFFFFF" fill-opacity="0.34"/>
+
+    <!-- Minimal abstract option-line hints above checkmark -->
+    <rect x="176" y="330" width="160" height="14" rx="7" fill="#FFFFFF" fill-opacity="0.58"/>
+    <rect x="206" y="358" width="100" height="12" rx="6" fill="#FFFFFF" fill-opacity="0.38"/>
+
+    <!-- Precision circular badge + checkmark -->
+    <g filter="url(#checkGlow)">
+      <circle cx="256" cy="232" r="76" fill="#FFFFFF" fill-opacity="0.92"/>
+      <path d="M219 233 L245 259 L296 204"
+            fill="none" stroke="url(#checkGrad)" stroke-width="22"
+            stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- Outer subtle rim highlight on squircle -->
+    <rect x="2" y="2" width="508" height="508" rx="114" fill="none"
+          stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="4"/>
+  </g>
+</svg>

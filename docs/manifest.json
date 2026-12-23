@@ -1,10 +1,24 @@
 {
   "name": "PMP 刷题工坊",
   "short_name": "PMP刷题",
-  "description": "本地局域网 PMP 智能刷题、模考、错题本与 DeepSeek AI 解析应用",
+  "description": "PMP 智能刷题、模考、错题本与 DeepSeek AI 解析应用",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#F6F5F0",
-  "theme_color": "#1D4ED8",
-  "lang": "zh-CN"
+  "background_color": "#eef2f8",
+  "theme_color": "#0b75e8",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "./icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }
