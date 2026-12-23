@@ -381,7 +381,8 @@ test('a late response cannot restore a disconnected PIN or change another profil
   gate.resolve();
   await pull;
   assert.equal(pc.storage.has(pinKey('probe')), false);
-  assert.equal(pc.$('user-pill-label').textContent, 'other');
+  assert.equal(pc.$('user-pill-label').textContent, '用户中心');
+  assert.match(pc.$('ai-status-text').textContent, /other/);
   assert.equal(pc.$('cloud-sync-badge').textContent, '未开启');
 });
 
@@ -432,7 +433,8 @@ test('switch during debounce flushes only the outgoing ID and keeps the new ID a
   await pc.runTimers();
   assert.equal(cloud.rows.get('probe').payload.stats[1]?.total_attempts, 1);
   assert.equal(cloud.rows.has('second'), false);
-  assert.equal(pc.$('user-pill-label').textContent, 'second');
+  assert.equal(pc.$('user-pill-label').textContent, '用户中心');
+  assert.match(pc.$('ai-status-text').textContent, /second/);
   assert.equal(pc.$('cloud-sync-badge').textContent, '未开启');
   assert.equal(pc.$('stat-practiced').textContent, 0);
 });

@@ -170,7 +170,7 @@
     const pill = $('btn-user-profile');
     if (!pill) return;
     pill.hidden = !IS_STATIC;
-    $('user-pill-label').textContent = state.userId;
+    $('user-pill-label').textContent = '用户中心';
     pill.classList.toggle('is-synced', state.cloudStatus === 'synced');
     const aiPill = $('ai-status-pill');
     const aiText = $('ai-status-text');
@@ -178,19 +178,19 @@
       if (state.cloudStatus === 'synced') {
         aiPill.classList.remove('is-warn');
         aiPill.classList.add('is-ok');
-        aiText.textContent = `用户：${state.userId} · 已云端同步`;
+        aiText.textContent = `用户名：${state.userId} · 已云端同步`;
       } else if (state.cloudStatus === 'syncing') {
         aiPill.classList.remove('is-warn');
         aiPill.classList.add('is-ok');
-        aiText.textContent = `用户：${state.userId} · 同步中...`;
+        aiText.textContent = `用户名：${state.userId} · 同步中...`;
       } else if (state.cloudStatus === 'error') {
         aiPill.classList.remove('is-ok');
         aiPill.classList.add('is-warn');
-        aiText.textContent = `用户：${state.userId} · 同步异常`;
+        aiText.textContent = `用户名：${state.userId} · 同步异常`;
       } else {
         aiPill.classList.remove('is-ok');
         aiPill.classList.add('is-warn');
-        aiText.textContent = `用户：${state.userId} · 点此开启云同步`;
+        aiText.textContent = `用户名：${state.userId} · 点此登录同步`;
       }
     }
     updateCloudModalUI();
@@ -276,7 +276,7 @@
     const detail = $('cloud-sync-detail');
     const disBtn = $('btn-cloud-disconnect');
     const pin = getSavedPin();
-    $('btn-reset-user-data').textContent = pin ? '清空本 ID 数据（含云端）' : '仅清空本设备数据';
+    $('btn-reset-user-data').textContent = pin ? '清空当前用户数据（含云端）' : '仅清空本设备数据';
 
     if (state.cloudStatus === 'synced') {
       badge.className = 'chip is-success';
@@ -291,13 +291,13 @@
     } else if (state.cloudStatus === 'error') {
       badge.className = 'chip is-danger';
       badge.textContent = '同步异常';
-      detail.textContent = state.cloudError || '请检查网络或口令';
+      detail.textContent = state.cloudError || '请检查网络或密码';
       if (pin && readUserStore()._pending) detail.textContent += '（本地更改待上传，联网后自动重试）';
       disBtn.hidden = !pin;
     } else {
       badge.className = 'chip';
       badge.textContent = '未开启';
-      detail.textContent = '尚未在本设备绑定口令（仅保存在当前浏览器）';
+      detail.textContent = '尚未在本设备登录（仅保存在当前浏览器）';
       disBtn.hidden = true;
     }
   }
@@ -830,7 +830,7 @@
     const uid = state.userId;
     const pin = getSavedPin(uid);
     if ($('user-id-input').value !== uid || $('user-pin-input').value.trim() !== pin) {
-      return toast('请先切换到目标 ID，并确认同步口令', 'error');
+      return toast('请先切换到目标用户名，并确认密码', 'error');
     }
     const reset = action === 'reset';
     const verb = reset ? '清空' : '用导入的数据覆盖';
@@ -849,7 +849,7 @@
         closeModal('modal-user');
         toast(scope + done, 'success');
       } else {
-        toast('本地' + done + '，云端尚未确认，请检查网络和口令', 'error');
+        toast('本地' + done + '，云端尚未确认，请检查网络和密码', 'error');
       }
     } finally {
       btn.disabled = false;
@@ -2629,7 +2629,7 @@
       const uid = sanitizeUserId($('user-id-input').value);
       const pin = $('user-pin-input').value.trim();
       if (pin.length < 4 || pin.length > 32) {
-        return toast('同步口令长度需为 4~32 位', 'error');
+        return toast('密码长度需为 4~32 位', 'error');
       }
       await syncProgress(uid, pin, true);
     });
@@ -3203,7 +3203,7 @@
       if (getSavedPin()) {
         await syncCurrentUser();
       } else if (await loadCloudConfig() && !getSavedPin()) {
-        toast('点击右上角用户 ID 设置同步口令，即可在手机和电脑间同步', 'info', 4600);
+        toast('点击右上角「用户中心」输入用户名和密码，即可在手机和电脑间同步', 'info', 4600);
       }
     }
   }

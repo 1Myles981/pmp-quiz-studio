@@ -2144,7 +2144,7 @@ kbd {
   .brand-name { font-size: 13.5px; }
   .nav-tab { padding: 6px 10px; font-size: 12px; }
   .nav-tab svg { display: none; }
-  .user-pill { height: 32px; padding: 0 10px; font-size: 12px; max-width: 96px; }
+  .user-pill { height: 32px; padding: 0 10px; font-size: 12px; max-width: 118px; white-space: nowrap; }
   .icon-btn { width: 32px; height: 32px; }
 
   .main-container { padding: 14px 12px 60px; }

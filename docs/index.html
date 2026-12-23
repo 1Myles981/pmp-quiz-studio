@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-title" content="PMP刷题">
   <title>PMP 刷题工坊</title>
   <link rel="manifest" href="./manifest.json">
-  <link rel="stylesheet" href="./styles.css?v=8779d44d">
+  <link rel="stylesheet" href="./styles.css?v=be67217d">
   <script>
     (function () {
       try {
@@ -56,9 +56,9 @@
         </nav>
 
         <div class="topbar-actions">
-          <button class="user-pill" id="btn-user-profile" type="button" hidden title="切换用户 ID 或导出/导入学习进度">
+          <button class="user-pill" id="btn-user-profile" type="button" hidden title="用户中心">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-            <span id="user-pill-label">default</span>
+            <span id="user-pill-label">用户中心</span>
           </button>
           <button class="icon-btn" id="btn-settings" type="button" title="设置与手机访问" aria-label="设置与手机访问">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
@@ -591,7 +591,7 @@
             <strong>在线静态版说明</strong>
             <span class="chip is-success">GitHub Pages</span>
           </div>
-          <p class="muted-text small-text">当前站点为纯静态托管版本，不包含任何 API Key 或个人隐私数据。每位用户的错题本、收藏、笔记与模考成绩按 <strong>用户 ID</strong> 保存在各自浏览器本地，互不干扰。换设备时可通过右上角用户 ID 弹窗导出/导入「进度同步码」。</p>
+          <p class="muted-text small-text">当前站点为纯静态托管版本，不包含任何 API Key 或个人隐私数据。每位用户的错题本、收藏、笔记与模考成绩按 <strong>用户名与密码</strong> 独立隔离，互不干扰。可在右上角「用户中心」登录同步或导出/导入进度。</p>
         </div>
 
         <div class="setting-block" id="settings-env-block">
@@ -615,20 +615,34 @@
   <div class="modal-backdrop" id="modal-user" hidden>
     <div class="modal">
       <div class="modal-head">
-        <h3>用户 ID 与进度同步 <small class="muted-text" id="sync-build"></small></h3>
+        <h3>用户中心 <small class="muted-text" id="sync-build"></small></h3>
         <button class="icon-btn" data-close-modal="modal-user" type="button" aria-label="关闭">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
       <div class="modal-body">
-        <div class="setting-block">
+        <div class="setting-block" id="cloud-sync-block">
           <div class="setting-label-row">
-            <strong>当前用户 ID</strong>
-            <span class="muted-text small-text" style="margin:0;">不同 ID 的错题与笔记完全独立</span>
+            <strong>账号登录与云同步</strong>
+            <span class="chip" id="cloud-sync-badge">未开启</span>
           </div>
-          <div class="folder-bar">
-            <input class="input" id="user-id-input" type="text" maxlength="32" placeholder="输入昵称或编号，如 myles、alice">
-            <button class="btn btn-primary" id="btn-switch-user" type="button">切换 / 新建</button>
+          <div class="field">
+            <label class="field-label" for="user-id-input">用户名</label>
+            <div class="folder-bar">
+              <input class="input" id="user-id-input" type="text" maxlength="32" autocomplete="username" placeholder="输入用户名，如 myles、alice">
+              <button class="btn btn-secondary" id="btn-switch-user" type="button">切换 / 新建</button>
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label" for="user-pin-input">密码</label>
+            <div class="folder-bar">
+              <input class="input" id="user-pin-input" type="password" autocomplete="current-password" minlength="4" maxlength="32" placeholder="输入 4~32 位密码">
+              <button class="btn btn-primary" id="btn-cloud-connect" type="button">登录 / 同步</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:2px;">
+            <span class="muted-text small-text" id="cloud-sync-detail" style="margin:0;">尚未在本设备登录</span>
+            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出本机同步</button>
           </div>
           <div class="user-list" id="user-local-list"></div>
           <div class="lan-url-row" style="margin-top:4px;">
@@ -637,27 +651,11 @@
           </div>
         </div>
 
-        <div class="setting-block" id="cloud-sync-block">
-          <div class="setting-label-row">
-            <strong>云端自动同步</strong>
-            <span class="chip" id="cloud-sync-badge">未开启</span>
-          </div>
-          <p class="muted-text small-text">手机和电脑需分别绑定相同的用户 ID 与同步口令。打开页面、切回前台或恢复联网时自动同步，前台每 30 秒检查一次。首次连接已有云端档案时，云端记录会覆盖本地缓存，请先备份需要保留的进度。</p>
-          <div class="folder-bar">
-            <input class="input" id="user-pin-input" type="password" autocomplete="off" minlength="4" maxlength="32" placeholder="输入 4~32 位同步口令">
-            <button class="btn btn-primary" id="btn-cloud-connect" type="button">开启 / 同步</button>
-          </div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;">
-            <span class="muted-text small-text" id="cloud-sync-detail" style="margin:0;">尚未在本设备绑定口令</span>
-            <button class="btn btn-ghost btn-sm" id="btn-cloud-disconnect" type="button" hidden>退出本机同步</button>
-          </div>
-        </div>
-
         <div class="setting-block">
           <div class="setting-label-row">
             <strong>导出进度（离线备份）</strong>
           </div>
-          <p class="muted-text small-text">把当前用户 ID 的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
+          <p class="muted-text small-text">把当前用户的错题本、收藏、笔记和模考记录导出为同步码或 JSON 文件。</p>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" id="btn-export-sync-code" type="button">生成并复制同步码</button>
             <button class="btn btn-ghost btn-sm" id="btn-export-sync-file" type="button">下载 JSON 备份</button>
@@ -840,6 +838,6 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script>window.PMP_STATIC_MODE = true;</script>
-  <script src="./app.js?v=d569d977"></script>
+  <script src="./app.js?v=c632ebd9"></script>
 </body>
 </html>
