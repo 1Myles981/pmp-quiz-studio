@@ -1,38 +1,200 @@
 # PMP 刷题工坊
 
-本地 **PDF 题目 + 图片答案** 解析入库工具，支持两种使用模式：
+一套支持 **「本地解析出题 + DeepSeek AI 预生成解析 + 外网多用户云同步刷题」** 的 PMP 备考工具，采用 **Apple 液态玻璃（Liquid Glass）** 视觉风格（支持浅色 / 深色双主题），适配电脑与手机浏览器。
 
-1. **GitHub Pages 外网手机版**：无需服务器，打开即刷，按**用户 ID** 隔离各自的错题本、收藏、笔记与模考记录（保存在各自浏览器本地），并支持**进度同步码**导入导出实现跨设备同步。
-2. **本地完整版（Flask + SQLite + RapidOCR + DeepSeek）**：导入新试卷、提取图表/矢量图、离线 OCR 核对答案、调用 DeepSeek 一键生成 PMP 解析（生成后缓存在本地，导出静态版即可分享给朋友查看）。
+---
 
-## 外网手机版访问
+## 一、双模式架构（先搞清两个入口的区别）
 
-- 在线地址：`https://1Myles981.github.io/pmp-quiz-studio/`
-- 专属用户 ID 链接示例：`https://1Myles981.github.io/pmp-quiz-studio/?u=alice`
-  - 发给朋友时让他们在右上角点击用户 ID 切换成自己的昵称，或直接打开带 `?u=昵称` 的链接。
-  - 每个 ID 的错题本、收藏、笔记、模考成绩完全独立，不会相互覆盖。
-  - 换手机/电脑时点击右上角用户 ID → 「生成并复制同步码」，在新设备粘贴导入即可。
+| 模式 | 访问方式 | 核心用途 | 数据存储 |
+|---|---|---|---|
+| **本地完整版** | 双击 `start.bat` → `http://127.0.0.1:5050`（同 Wi-Fi 手机可访问启动页显示的局域网地址） | 上传/扫描新 PDF 题目与答案图、离线 OCR 核对、调用 DeepSeek 批量生成解析、编辑题目/补图 | 本机 SQLite `data/quiz.db`（与在线版独立） |
+| **在线静态版** | `https://1myles981.github.io/pmp-quiz-studio/` | 随时随地手机/电脑刷题、看已预生成的 AI 解析、做模拟考试、跨设备自动同步错题与笔记 | GitHub Pages 托管题库 + Supabase 云端按「用户名 + 密码」隔离同步个人进度 |
 
-## 本地完整版启动
+> **安全边界**：公开仓库不包含 `data/quiz.db`、`data/media/`、你的个人做题记录，也不包含任何 `DEEPSEEK_API_KEY` 或 Supabase `service_role` 私密密钥。
 
-1. 使用专用 Conda 环境 `pmp-quiz`（Python 3.12）：
-   ```powershell
-   conda create -y -n pmp-quiz python=3.12
-   D:\Anaconda\envs\pmp-quiz\Scripts\pip.exe install -r requirements.txt
-   ```
-2. （可选）配置 DeepSeek API Key：
-   ```powershell
-   [Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-你的密钥", "User")
-   ```
-3. 双击 `start.bat`，浏览器打开 `http://127.0.0.1:5050`。
+---
 
-## 更新题库并同步到 GitHub Pages
+## 二、环境与一次性配置（本地版）
 
-在本地版导入新试卷（以及按需批量生成 DeepSeek AI 解析）后，双击运行 **`publish_github.bat`**：
-- 自动运行 `scripts/export_static.py` 导出脱敏题库与配图到 `docs/`（**不会**导出 `data/quiz.db`、个人做题记录、笔记或任何 API Key）。
-- 自动提交并推送到 GitHub，GitHub Pages 会自动更新。
+### 1. Conda 专用环境（已配好可跳过）
+项目使用独立的 Conda 环境 `pmp-quiz`（Python 3.12，`D:\Anaconda\envs\pmp-quiz`）：
 
-## 隐私与安全边界
+```powershell
+conda create -y -n pmp-quiz python=3.12
+D:\Anaconda\envs\pmp-quiz\Scripts\pip.exe install -r requirements.txt
+```
 
-- `.gitignore` 已忽略 `data/quiz.db`、`data/media/` 和 `.env`。
-- 公开仓库仅包含应用代码与导出的公开题库/预生成解析；你的个人刷题记录与 `DEEPSEEK_API_KEY` 永远只留在本机。
+主要依赖：`flask`、`pymupdf`、`pillow`、`requests`、`pytest`、`rapidocr-onnxruntime`。
+
+### 2. 配置 DeepSeek API Key（用于生成 AI 解析与视觉识图）
+在 **PowerShell** 中执行以下命令永久写入当前用户的环境变量（把 `sk-你的密钥` 换成真实 Key）：
+
+```powershell
+[Environment]::SetEnvironmentVariable("DEEPSEEK_API_KEY", "sk-你的密钥", "User")
+```
+
+或者用图形界面：Win 键搜索「编辑账户的环境变量」→ 用户变量 → 新建 `DEEPSEEK_API_KEY` → 填入密钥 → 确定。
+
+可选环境变量（一般无需修改）：
+- `DEEPSEEK_BASE_URL`：默认 `https://api.deepseek.com`
+- `DEEPSEEK_MODEL`：默认 `deepseek-flash`
+
+> **重要**：设置或修改环境变量后，必须**关闭并重新双击 `start.bat`**，右上角设置状态才会变成「DeepSeek AI 已就绪」。
+
+---
+
+## 三、管理员流程：怎么上传 / 导入新套卷
+
+1. **启动本地版**：双击项目根目录的 `start.bat`，浏览器打开 `http://127.0.0.1:5050`。
+2. **进入「导入题库」**：
+   - **方式 1 · 上传文件**：把题目 `.pdf` 和答案图片（支持多张）直接拖入对应区域或点击选择。
+   - **方式 2 · 扫描文件夹**：切到「扫描文件夹」，默认扫描 `D:\Project\PMP学习\课后习题`，点击「扫描目录」后勾选要导入的 PDF（单选）与答案图片（多选）。
+3. **选择答案识别方式**：
+   - **自动识别（推荐）**：离线识别并自动判断是紧凑速查表还是带解析长图。
+   - **答案速查表（离线 OCR）**：针对白底表格类答案图（如 `1. C` … `30. D`），使用 OpenCV 自动切格 + RapidOCR 离线识别。
+   - **带解析长图（离线 OCR）**：提取包含 `题号 + 答案 + 解析` 的长截图文字，并保留原图路径。
+   - **DeepSeek 视觉识别**：需要已配置 `DEEPSEEK_API_KEY`，适合排版复杂、模糊或斜拍的答案图。
+   - **手动粘贴答案文本**：支持连续字母（`CBDBB...`）、编号格式（`1.C 2.AC`）或区间格式（`1-5: CBDBB`）。
+4. **点击「开始解析与校验」→ 核对并入库**：
+   - **校验标签**：自动标出缺失答案、选项不完整、多选题数量、提取的配图数量。
+   - **上下对照快检**：上方展示原始答案图片（点击可放大），下方为 **10 列可点击修改的答案格**（点击任意格子可改单选/多选；也可点「批量覆盖粘贴」整批覆写）。
+   - **题目微调**：展开「题目预览与微调」可直接修正题干、选项、题型、官方解析，并查看自动提取的位图/矢量示意图。
+   - 确认无误后点底部「**确认无误，正式入库**」。
+   - 入库后如需补充或修改单题，进入该题点击右上角「**编辑**」，即可改题干/选项/答案或补传配图。
+
+---
+
+## 四、怎么生成 DeepSeek AI 解析
+
+### 模型预设推荐
+- **`DeepSeek Flash（极速）`**：**日常刷题与整卷批量预生成首选**，速度快、成本低。
+- **`DeepSeek Flash（深度思考）`**：适合二选一容易纠结的情景题，界面可折叠查看思考过程。
+- **`DeepSeek V4 Pro（强推理）`**：成本较高，建议只对反复做错的疑难重点题手动切换。
+
+> 所有生成过的 AI 解析都会**永久缓存在本机 `data/quiz.db`** 中，重复查看不会重复扣费。
+
+### 3 个生成入口
+1. **整卷批量生成（最常用）**：在本地版「备考总览」的套卷卡片上点击「**批量生成 AI 解析**」→ 选择模型和范围：
+   - `仅生成未解析题目（推荐）`：跳过已缓存题目，断点续跑。
+   - `仅生成错题本中的题目`
+   - `强制全部重新生成`
+   - 生成时显示实时进度条，可随时点击「停止」。
+2. **单题即时生成**：在「练习模式」中**选完一个选项判完对错后**，题卡下方会自动出现「DeepSeek AI 解析」卡片，点击「**一键生成解析**」（快捷键 `E`），也支持「重新生成」或「追加到我的笔记」。
+3. **模考错题批量生成**：交卷后的成绩报告页点击「**批量生成错题 AI 解析**」。
+
+---
+
+## 五、怎么把新套卷和 AI 解析同步到外网手机端
+
+每次在本地版导入新试卷、或跑完一批新的 AI 解析后，只需一步：
+
+1. 双击项目根目录的 **`publish_github.bat`**。
+2. 脚本会自动完成：
+   - 运行 `scripts/export_static.py` 把最新公开题库、配图、预生成的 AI 解析导出到 `docs/`（**不会**导出 `data/quiz.db`、个人做题记录和任何密钥）。
+   - 自动给 `styles.css` 与 `app.js` 加上内容 SHA-256 版本号（如 `?v=c632ebd9`），避免手机浏览器一直吃旧缓存。
+   - 自动执行 `git add docs` → `git commit` → `git push origin main`。
+3. 等待约 **1 分钟**，GitHub Pages 自动重新部署生效；刷新手机或电脑网页即可看到新套卷和新解析。
+
+---
+
+## 六、用户端使用指南（给自己 & 发给朋友）
+
+### 1. 打开方式
+- 在线地址：`https://1myles981.github.io/pmp-quiz-studio/`
+- 带默认用户名的专属链接示例：`https://1myles981.github.io/pmp-quiz-studio/?u=alice`
+- **手机端推荐**：用 Safari / Chrome 打开后「**添加到主屏幕**」，接近原生 App 体验。
+
+### 2. 「用户中心」登录与跨设备自动同步
+1. 点击页面右上角的「**用户中心**」。
+2. 在「**账号登录与云同步**」中填写：
+   - **用户名**：随便起（如 `myles`、`xiaoming`），不同用户数据完全独立、互不可见。
+   - **密码**：自己设一个 **4~32 位**好记的密码（云端只存 SHA-256 哈希，不存明文；密码不会出现在网址里）。
+3. 点击「**登录 / 同步**」：
+   - 第一次使用某个用户名时，会自动创建云端档案并绑定该密码。
+   - 在**另一台手机或电脑**上打开同一网址 → 点「用户中心」→ 输入**相同的用户名和密码** → 点「登录 / 同步」即可拉取全部进度。
+4. **绑定后无需手动点同步**：
+   - 做题、收藏、标疑、写笔记、模考交卷后 **0.6 秒内自动上传云端**。
+   - 打开网页、切回前台、窗口获得焦点、恢复联网时自动拉取最新进度；前台停留时每 **30 秒**检查一次。
+   - **清空数据**：点击用户中心底部的「**清空当前用户数据（含云端）**」，系统会立即写入唯一 `reset_id` 并回读云端确认，防止旧设备缓存把已清空的数据复活。
+   - **离线备份**：用户中心也支持导出/导入 `PMP1:` 同步码或 `.json` 备份文件。
+
+### 3. 刷题与模考技巧
+- **长按 / 右键排除干扰项**：
+  - **手机 / 平板**：长按任意选项约 `0.42s` 划线排除（滑动超过 `10px` 自动取消，不会影响上下滑屏）。
+  - **电脑**：**右键**点击选项或长按即可排除 / 恢复。
+  - 已排除的选项会变淡并加上删除线，普通点击不会误选它；再次长按或右键可恢复；判分后自动恢复清晰展示。
+- **错题本规则**：答错自动收入错题本；**连续答对 2 次**自动移出（也可在单题或错题本手动标记「已掌握」）。
+- **电脑键盘快捷键**（刷题/模考页面）：
+  - `A`–`F`：选择选项
+  - `Enter`：多选题提交答案
+  - `←` / `→`：上一题 / 下一题
+  - `S`：收藏 / 取消收藏
+  - `F`：标疑 / 取消标疑
+  - `E`：生成 AI 解析（仅本地版，判分后可用）
+- **深浅色主题**：点击右上角月亮 / 太阳图标在浅色液态玻璃与深色午夜极光玻璃之间切换。
+
+---
+
+## 七、目录结构与常用脚本
+
+```text
+刷题APP/
+├── app.py                        # Flask 本地服务入口（默认 0.0.0.0:5050）
+├── start.bat                     # 一键启动本地完整版
+├── publish_github.bat            # 一键脱敏导出 docs/ 并推送到 GitHub Pages
+├── requirements.txt              # Python 依赖清单
+├── backend/
+│   ├── db.py                     # SQLite 数据库与查询封装
+│   ├── pdf_parser.py             # PDF 文本切题、单/多选识别、位图与矢量图提取
+│   ├── answer_parser.py          # 离线 OCR（速查表/长图）、视觉识图、文本快贴与校验
+│   ├── ai_service.py             # DeepSeek 解析生成与多模态识图接口
+│   └── api.py                    # 全部 REST API 路由
+├── templates/index.html          # 前端主页面模板
+├── static/
+│   ├── styles.css                # Apple 液态玻璃主题样式（浅色 + 深色）
+│   ├── app.js                    # SPA 逻辑（本地 API + 静态云同步模式 + 手势排除）
+│   ├── manifest.json             # PWA 配置
+│   └── cloud_sync.json           # Supabase 前端公开连接配置（仅 publishable key）
+├── scripts/
+│   ├── export_static.py          # 脱敏导出静态站点到 docs/（含资源哈希破缓存）
+│   └── guard_progress_reset.sql  # Supabase 防旧客户端复活已清空数据的触发器 SQL
+├── docs/                         # GitHub Pages 实际部署目录（由脚本自动生成，勿手改）
+├── data/                         # 本地私有目录（已 .gitignore，绝不进 Git）
+│   ├── quiz.db                   # 本地 SQLite 题库与个人记录
+│   └── media/                    # 本地题目配图与答案原图
+└── tests/
+    ├── test_parsers.py           # PDF 与离线 OCR 30/30 准确率测试
+    ├── test_api.py               # REST API、错题、模考、AI 缓存测试
+    ├── test_export_static.py     # 静态导出脱敏校验测试
+    ├── cloud_sync.test.js        # 18 项双设备云同步/防复活/并发模拟测试
+    └── probe_cloud_sync.py       # 独立测试 ID 的线上 Supabase RPC 探针脚本
+```
+
+### 常用校验命令
+
+```powershell
+# 运行 Python 全量测试
+D:\Anaconda\envs\pmp-quiz\Scripts\pytest.exe -v
+
+# 运行双设备云同步模拟测试
+node --test tests/cloud_sync.test.js
+
+# 单独检查前端 JS 语法
+node --check static/app.js
+```
+
+---
+
+## 八、常见问题排查
+
+- **刚推送到 GitHub Pages，手机或电脑打开没看到新变化？**
+  GitHub Pages 通常需要 **~1 分钟**完成构建。构建完后刷新网页，打开「用户中心」标题旁会显示当前 JS 的 8 位短版本号（如 `c632ebd9`），确认两端版本号一致即可。
+- **忘记了在线版某个用户名的密码怎么办？**
+  因为 Supabase 是你自己的免费项目（`pmp-quiz-sync`），登录 [Supabase Dashboard](https://supabase.com/dashboard) → Table Editor → 打开 `public.pmp_user_progress` → 删除对应 `user_id` 那一行，回到网页重新输入用户名和新密码点「登录 / 同步」即可重绑。
+- **本地版已经设了 `DEEPSEEK_API_KEY`，但还是提示「未配置」？**
+  环境变量只对**新启动**的进程生效。把原来的黑框窗口关掉，重新双击 `start.bat` 即可。
+- **同一 Wi-Fi 下手机打不开局域网地址 `http://192.168.x.x:5050`？**
+  ① 确认手机和电脑连的是**同一个 Wi-Fi**（启动页现已优先把真实局域网 IP 排在第一位，避免选到 WSL `172.x` 虚拟网卡）；② 手机先关闭 VPN/代理；③ 检查路由器是否开启了「AP 隔离 / 访客网络」。
+- **为什么双击 `publish_github.bat` 偶尔提示「题库无新增变化」？**
+  如果本地 `data/quiz.db` 里的题目和 AI 解析与上次导出的 `docs/data/bank.json` 完全一致，说明没有新内容需要上传（脚本会跳过空提交）。
