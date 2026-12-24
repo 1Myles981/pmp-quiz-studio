@@ -78,7 +78,18 @@ async function device(cloud, { id = 'probe', url, storage = id ? new Map([[pinKe
     currentScript: { src: 'https://example.test/app.js?v=1234abcd' },
     querySelectorAll: () => [], querySelector: () => null,
   };
-  const click = (name, dataset = {}) => $(name).fire('click', { target: { closest: () => ({ dataset }) } });
+  const click = (name, dataset = {}) => $(name).fire('click', {
+    target: {
+      closest: (sel) => {
+        const m = typeof sel === 'string' && sel.match(/^\[data-([a-z0-9-]+)\]$/i);
+        if (m) {
+          const camel = m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          return camel in dataset ? { dataset } : null;
+        }
+        return { dataset };
+      },
+    },
+  });
   const page = {
     $, storage, messages, window, document, click,
     read: (uid = id) => JSON.parse(storage.get(key(uid)) || '{}'),
@@ -590,4 +601,94 @@ test('logout clears saved PIN and active user and locks back to an empty login g
   assert.equal(pc.$('user-pin-input').value, '');
   assert.equal(pc.$('stat-total-q').textContent, '—');
   assert.equal(pc.$('nav-wrong-badge').hidden, true);
+});
+
+test('recite mode shows answers, explanations, and saves notes without recording attempts', async () => {
+  const cloud = server();
+  const pc = await device(cloud);
+  await pc.click('paper-grid', { id: '1', action: 'recite' });
+  await tick();
+  assert.equal(pc.$('verdict-banner').hidden, false);
+  assert.equal(pc.$('study-panels').hidden, false);
+  assert.match(pc.$('verdict-main').textContent, /正确答案：A/);
+  assert.match(pc.$('options-list').innerHTML, /is-correct/);
+  assert.equal(pc.read().stats[1], undefined);
+
+  // Clicking option in recite mode does not submit an attempt
+  await pc.click('options-list', { opt: 'B' });
+  await tick();
+  assert.equal(pc.read().stats[1], undefined);
+
+  // Saving personal note works and syncs
+  pc.$('q-note-input').value = '背题笔记：记住 A 选项';
+  await pc.$('q-note-input').fire('input');
+  await tick();
+  await pc.runTimers();
+  assert.equal(pc.read().meta[1].user_note, '背题笔记：记住 A 选项');
+  assert.equal(cloud.rows.get('probe').payload.meta[1].user_note, '背题笔记：记住 A 选项');
+});
+
+test('wrongbook note button opens recite mode with note editor visible', async () => {
+  const cloud = server();
+  const pc = await device(cloud);
+  await pc.answer();
+  await pc.click('stat-wrong-card');
+  await tick();
+  assert.match(pc.$('wb-list').innerHTML, /data-wb-note="1"/);
+  await pc.click('wb-list', { wbNote: '1' });
+  await tick();
+  assert.equal(pc.$('verdict-banner').hidden, false);
+  assert.equal(pc.$('study-panels').hidden, false);
+  assert.match(pc.$('study-mode-label').textContent, /错题记笔记/);
+  assert.match(pc.$('verdict-main').textContent, /正确答案：A/);
+  assert.match(pc.$('verdict-main').textContent, /上次错选：B/);
+});
+
+test('free notes create, edit, sync across devices, delete, and clear on reset', async () => {
+  const cloud = server();
+  const pc = await device(cloud);
+  // Create free note via modal
+  await pc.click('btn-new-free-note');
+  pc.$('free-note-title').value = '变更控制';
+  pc.$('free-note-content').value = '先评估影响再走 CCB';
+  await pc.click('btn-save-free-note');
+  await tick();
+  await pc.runTimers();
+  assert.equal(pc.$('modal-free-note').hidden, true);
+  assert.equal(pc.read().free_notes.length, 1);
+  assert.equal(cloud.rows.get('probe').payload.free_notes[0].title, '变更控制');
+  assert.equal(pc.$('notes-free-count').textContent, 1);
+  assert.match(pc.$('notes-free-list').innerHTML, /变更控制/);
+
+  // Phone loads synced free note
+  const phone = await device(cloud);
+  assert.equal(phone.read().free_notes.length, 1);
+  assert.equal(phone.read().free_notes[0].content, '先评估影响再走 CCB');
+
+  // Edit free note on PC and verify sync
+  await pc.click('notes-free-list', { editFreeNote: '1' });
+  pc.$('free-note-content').value = '更新后：先分析影响，再提交变更请求';
+  await pc.click('btn-save-free-note');
+  await tick();
+  await pc.runTimers();
+  assert.equal(cloud.rows.get('probe').payload.free_notes[0].content, '更新后：先分析影响，再提交变更请求');
+
+  // Delete free note on PC
+  await pc.click('notes-free-list', { delFreeNote: '1' });
+  await tick();
+  await pc.runTimers();
+  assert.equal(pc.read().free_notes.length, 0);
+  assert.equal(cloud.rows.get('probe').payload.free_notes.length, 0);
+
+  // Create again then verify reset clears free notes too
+  await pc.click('btn-new-free-note');
+  pc.$('free-note-title').value = '临时笔记';
+  pc.$('free-note-content').value = '清空后应消失';
+  await pc.click('btn-save-free-note');
+  await tick();
+  await pc.runTimers();
+  assert.equal(cloud.rows.get('probe').payload.free_notes.length, 1);
+  await pc.reset();
+  assertEmpty(cloud.rows.get('probe').payload);
+  assert.deepEqual(cloud.rows.get('probe').payload.free_notes, []);
 });

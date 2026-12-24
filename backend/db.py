@@ -71,6 +71,13 @@ CREATE TABLE IF NOT EXISTS exam_sessions (
     started_at TEXT NOT NULL,
     submitted_at TEXT
 );
+CREATE TABLE IF NOT EXISTS free_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS attempts_session ON attempts(session_id);
 CREATE INDEX IF NOT EXISTS attempts_paper ON attempts(paper_id);
 CREATE INDEX IF NOT EXISTS sessions_paper ON exam_sessions(paper_id);
@@ -296,3 +303,59 @@ def save_session(conn, session_id, draft, flagged, elapsed, correct_count=None):
 def exam_attempts(conn, session_id):
     rows = conn.execute("SELECT * FROM attempts WHERE session_id=? AND mode='exam' ORDER BY id", (session_id,))
     return [dict(_decode(row), is_correct=bool(row["is_correct"])) for row in rows]
+
+
+def noted_questions(conn, paper_id=None, query=""):
+    filters = ["trim(q.user_note) != ''"]
+    args = []
+    if paper_id is not None:
+        filters.append("q.paper_id=?")
+        args.append(paper_id)
+    if query:
+        filters.append(
+            "(q.stem LIKE ? OR q.user_note LIKE ? OR q.options_json LIKE ? OR q.official_explanation LIKE ? OR q.ai_explanation LIKE ?)"
+        )
+        args.extend([f"%{query}%"] * 5)
+    sql = _QUESTIONS + " WHERE " + " AND ".join(filters) + " ORDER BY q.paper_id DESC, q.q_no ASC"
+    return [serialize_question(row) for row in conn.execute(sql, args)]
+
+
+def list_free_notes(conn, query=""):
+    if query:
+        like = f"%{query}%"
+        rows = conn.execute(
+            "SELECT * FROM free_notes WHERE title LIKE ? OR content LIKE ? ORDER BY updated_at DESC, id DESC",
+            (like, like),
+        )
+    else:
+        rows = conn.execute("SELECT * FROM free_notes ORDER BY updated_at DESC, id DESC")
+    return [dict(row) for row in rows]
+
+
+def get_free_note(conn, note_id):
+    row = conn.execute("SELECT * FROM free_notes WHERE id=?", (note_id,)).fetchone()
+    if row is None:
+        abort(404, "笔记不存在")
+    return dict(row)
+
+
+def create_free_note(conn, title, content):
+    ts = now()
+    note_id = conn.execute(
+        "INSERT INTO free_notes(title, content, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        (title, content, ts, ts),
+    ).lastrowid
+    return get_free_note(conn, note_id)
+
+
+def update_free_note(conn, note_id, title, content):
+    conn.execute(
+        "UPDATE free_notes SET title=?, content=?, updated_at=? WHERE id=?",
+        (title, content, now(), note_id),
+    )
+    return get_free_note(conn, note_id)
+
+
+def delete_free_note(conn, note_id):
+    if not conn.execute("DELETE FROM free_notes WHERE id=?", (note_id,)).rowcount:
+        abort(404, "笔记不存在")

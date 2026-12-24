@@ -528,3 +528,43 @@ def ai_batch(paper_id):
         except ai_service.AIServiceError as exc:
             errors.append({"question_id": q["id"], "error": str(exc)})
     return {"results": results, "succeeded": succeeded, "failed": len(errors), "skipped": skipped, "errors": errors}
+
+
+@api.get("/notes")
+def list_notes():
+    query = request.args.get("q", "").strip()
+    with db.connection() as conn:
+        return {
+            "question_notes": db.noted_questions(conn, paper_id=_paper_filter(), query=query),
+            "free_notes": db.list_free_notes(conn, query=query),
+        }
+
+
+@api.post("/free-notes")
+def create_free_note():
+    data = _body()
+    title = _text(data.get("title", "")) if "title" in data else ""
+    content = _text(data.get("content", "")) if "content" in data else ""
+    if not title and not content:
+        abort(400, "笔记标题和内容不能同时为空")
+    with db.connection(write=True) as conn:
+        return {"note": db.create_free_note(conn, title, content)}
+
+
+@api.patch("/free-notes/<int:note_id>")
+def update_free_note(note_id):
+    data = _body()
+    with db.connection(write=True) as conn:
+        existing = db.get_free_note(conn, note_id)
+        title = _text(data["title"]) if "title" in data else existing["title"]
+        content = _text(data["content"]) if "content" in data else existing["content"]
+        if not title and not content:
+            abort(400, "笔记标题和内容不能同时为空")
+        return {"note": db.update_free_note(conn, note_id, title, content)}
+
+
+@api.delete("/free-notes/<int:note_id>")
+def delete_free_note(note_id):
+    with db.connection(write=True) as conn:
+        db.delete_free_note(conn, note_id)
+    return {"ok": True}

@@ -398,5 +398,39 @@ def test_batch_limit_and_service_failure(client, monkeypatch):
     monkeypatch.setattr(requests, "post", respond)
     result = client.post("/api/papers/1/ai-explain-batch", json={}).json
     assert len(calls) == 30 and result["succeeded"] == 29 and result["failed"] == 1 and result["skipped"] == 1
-    assert all(f"Question {n}\n" in call for n, call in enumerate(calls, 1))
     assert result["errors"][0]["question_id"] == 1
+    assert all(f"Question {n}\n" in call for n, call in enumerate(calls, 1))
+
+
+def test_notes_and_free_notes_lifecycle(client, paper):
+    # Initially empty
+    empty = client.get("/api/notes").json
+    assert empty == {"question_notes": [], "free_notes": []}
+
+    # Question notes appear in /api/notes and support search + paper filter
+    client.patch("/api/questions/1", json={"user_note": "注意干系人参与度评估矩阵"})
+    res = client.get("/api/notes").json
+    assert [q["id"] for q in res["question_notes"]] == [1]
+    assert res["question_notes"][0]["user_note"] == "注意干系人参与度评估矩阵"
+    assert [q["id"] for q in client.get("/api/notes?q=参与度").json["question_notes"]] == [1]
+    assert client.get("/api/notes?q=不存在的关键词").json["question_notes"] == []
+    assert [q["id"] for q in client.get("/api/notes?paper_id=1").json["question_notes"]] == [1]
+    assert client.get("/api/notes?paper_id=999").json["question_notes"] == []
+
+    # Free notes validation
+    assert client.post("/api/free-notes", json={"title": "  ", "content": ""}).status_code == 400
+
+    # Create, list, filter, update, delete free notes
+    created = client.post("/api/free-notes", json={"title": "变更控制", "content": "先分析影响再提 CR"}).json["note"]
+    assert created["id"] == 1 and created["title"] == "变更控制"
+    assert [n["id"] for n in client.get("/api/notes").json["free_notes"]] == [1]
+    assert [n["id"] for n in client.get("/api/notes?q=CR").json["free_notes"]] == [1]
+    assert client.get("/api/notes?q=其他").json["free_notes"] == []
+
+    assert client.patch("/api/free-notes/1", json={"title": "", "content": ""}).status_code == 400
+    updated = client.patch("/api/free-notes/1", json={"content": "更新：先评估影响，再提交变更请求"}).json["note"]
+    assert updated["title"] == "变更控制" and "更新：" in updated["content"]
+
+    assert client.delete("/api/free-notes/1").json["ok"] is True
+    assert client.delete("/api/free-notes/1").status_code == 404
+    assert client.get("/api/notes").json["free_notes"] == []

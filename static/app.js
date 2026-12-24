@@ -49,8 +49,10 @@
     previewAllExpanded: false,
 
     // Study / Exam workbench
-    mode: 'practice', // 'practice' | 'wrongbook' | 'exam'
+    mode: 'practice', // 'practice' | 'wrongbook' | 'exam' | 'recite'
     studyTitle: '',
+    studyReturnView: 'dashboard',
+    studyModeCustomLabel: '',
     studyPaperId: null,
     questions: [],
     currentIndex: 0,
@@ -68,10 +70,18 @@
     examReportFilter: 'all',
     examConfigPaper: null,
     noteSaveTimer: null,
+    noteSavePendingFn: null,
 
     // Wrongbook
     wbTab: 'wrong',
     wbItems: [],
+
+    // Notes module
+    notesTab: 'question', // 'question' | 'free'
+    questionNotes: [],
+    freeNotes: [],
+    activeQNoteDetail: null,
+    editingFreeNoteId: null,
 
     // Static mode user & cloud sync
     userId: '',
@@ -241,7 +251,8 @@
     return (
       Object.keys(store.stats || {}).length > 0 ||
       Object.keys(store.meta || {}).length > 0 ||
-      (store.exams || []).length > 0
+      (store.exams || []).length > 0 ||
+      (store.free_notes || []).length > 0
     );
   }
 
@@ -278,13 +289,33 @@
     return data;
   }
 
+  function normalizeFreeNotes(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((n) => n && typeof n === 'object' && Number.isInteger(Number(n.id)) && Number(n.id) > 0)
+      .map((n) => ({
+        id: Number(n.id),
+        title: typeof n.title === 'string' ? n.title : '',
+        content: typeof n.content === 'string' ? n.content : '',
+        created_at: typeof n.created_at === 'string' ? n.created_at : '',
+        updated_at: typeof n.updated_at === 'string' ? n.updated_at : '',
+      }));
+  }
+
   function normalizeStorePayload(raw) {
     if (!raw || typeof raw !== 'object') return emptyUserStore();
+    const freeNotes = normalizeFreeNotes(raw.free_notes);
+    const maxNoteId = freeNotes.reduce((m, n) => Math.max(m, n.id), 0);
+    const nextFreeId = Number.isInteger(raw.next_free_note_id) && raw.next_free_note_id > maxNoteId
+      ? raw.next_free_note_id
+      : maxNoteId + 1;
     return {
       stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : {},
       meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
       exams: Array.isArray(raw.exams) ? raw.exams : [],
       next_exam_id: Number.isInteger(raw.next_exam_id) && raw.next_exam_id > 0 ? raw.next_exam_id : 1,
+      free_notes: freeNotes,
+      next_free_note_id: nextFreeId,
       client_updated_at: Number.isFinite(Number(raw.client_updated_at)) ? Number(raw.client_updated_at) : 0,
       reset_id: typeof raw.reset_id === 'string' ? raw.reset_id : '',
     };
@@ -465,13 +496,14 @@
   }
 
   function refreshProgressView(store) {
-    if (state.view === 'study' && (state.examReport || state.mode !== 'practice')) {
+    if (state.view === 'study' && (state.examReport || (state.mode !== 'practice' && state.mode !== 'recite'))) {
       cancelStudyTimers();
       switchView('dashboard');
       return;
     }
     loadDashboard();
     if (state.view === 'wrongbook') loadWrongbook();
+    if (state.view === 'notes') loadNotes();
     if (state.view !== 'study') return;
     state.questions = state.questions.map(q => {
       const next = mergeStaticQuestion(q, store);
@@ -490,7 +522,16 @@
   }
 
   function emptyUserStore() {
-    return { stats: {}, meta: {}, exams: [], next_exam_id: 1, client_updated_at: 0, reset_id: '' };
+    return {
+      stats: {},
+      meta: {},
+      exams: [],
+      next_exam_id: 1,
+      free_notes: [],
+      next_free_note_id: 1,
+      client_updated_at: 0,
+      reset_id: '',
+    };
   }
 
   function readUserStore(uid = state.userId) {
@@ -810,6 +851,65 @@
       };
     }
 
+    if (path === '/api/notes' && method === 'GET') {
+      const paperId = parsed.searchParams.get('paper_id');
+      const kw = (parsed.searchParams.get('q') || '').trim().toLowerCase();
+      const questionNotes = (bank.questions || [])
+        .map((q) => mergeStaticQuestion(q, store))
+        .filter((q) => {
+          if (!String(q.user_note || '').trim()) return false;
+          if (paperId && q.paper_id !== Number(paperId)) return false;
+          if (kw) {
+            const blob = `${q.stem} ${Object.values(q.options || {}).join(' ')} ${q.official_explanation || ''} ${q.ai_explanation || ''} ${q.user_note || ''}`.toLowerCase();
+            if (!blob.includes(kw)) return false;
+          }
+          return true;
+        })
+        .sort((a, b) => (b.paper_id - a.paper_id) || (a.q_no - b.q_no));
+      const freeNotes = (store.free_notes || [])
+        .filter((n) => {
+          if (!kw) return true;
+          return `${n.title || ''} ${n.content || ''}`.toLowerCase().includes(kw);
+        })
+        .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')) || (b.id - a.id));
+      return { question_notes: questionNotes, free_notes: freeNotes };
+    }
+
+    if (path === '/api/free-notes' && method === 'POST') {
+      const title = String(body.title ?? '').trim();
+      const content = String(body.content ?? '').trim();
+      if (!title && !content) throw new Error('笔记标题和内容不能同时为空');
+      const ts = new Date().toISOString();
+      const note = { id: store.next_free_note_id++, title, content, created_at: ts, updated_at: ts };
+      store.free_notes.unshift(note);
+      writeUserStore(store);
+      return { note };
+    }
+
+    m = path.match(/^\/api\/free-notes\/(\d+)$/);
+    if (m && method === 'PATCH') {
+      const nid = Number(m[1]);
+      const note = (store.free_notes || []).find((n) => n.id === nid);
+      if (!note) throw new Error('笔记不存在');
+      const title = 'title' in body ? String(body.title ?? '').trim() : note.title;
+      const content = 'content' in body ? String(body.content ?? '').trim() : note.content;
+      if (!title && !content) throw new Error('笔记标题和内容不能同时为空');
+      note.title = title;
+      note.content = content;
+      note.updated_at = new Date().toISOString();
+      writeUserStore(store);
+      return { note };
+    }
+
+    if (m && method === 'DELETE') {
+      const nid = Number(m[1]);
+      const idx = (store.free_notes || []).findIndex((n) => n.id === nid);
+      if (idx < 0) throw new Error('笔记不存在');
+      store.free_notes.splice(idx, 1);
+      writeUserStore(store);
+      return { ok: true };
+    }
+
     throw new Error('静态托管版不支持此操作');
   }
 
@@ -833,14 +933,18 @@
     }
     const parsed = JSON.parse(jsonStr);
     const data = parsed && parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams)) {
+    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams && !data.free_notes)) {
       throw new Error('同步数据格式无效');
     }
+    const freeNotes = normalizeFreeNotes(data.free_notes);
+    const maxNoteId = freeNotes.reduce((m, n) => Math.max(m, n.id), 0);
     return {
       stats: data.stats && typeof data.stats === 'object' ? data.stats : {},
       meta: data.meta && typeof data.meta === 'object' ? data.meta : {},
       exams: Array.isArray(data.exams) ? data.exams : [],
       next_exam_id: Number.isInteger(data.next_exam_id) && data.next_exam_id > 0 ? data.next_exam_id : 1,
+      free_notes: freeNotes,
+      next_free_note_id: Number.isInteger(data.next_free_note_id) && data.next_free_note_id > maxNoteId ? data.next_free_note_id : maxNoteId + 1,
     };
   }
 
@@ -1185,6 +1289,7 @@
   // ==================== Navigation ====================
   function switchView(name) {
     if (state.view === 'study' && name !== 'study') {
+      flushPendingNoteSave();
       stopExamTimer();
       closeSheetDrawer();
     }
@@ -1196,6 +1301,7 @@
 
     if (name === 'dashboard') loadDashboard();
     if (name === 'wrongbook') loadWrongbook();
+    if (name === 'notes') loadNotes();
     if (name === 'import') {
       if (state.health?.default_scan_dir && !$('input-scan-dir').value) {
         $('input-scan-dir').value = state.health.default_scan_dir;
@@ -1344,6 +1450,7 @@
 
             <div class="paper-card-actions">
               <button class="btn btn-primary btn-sm" data-action="practice" data-id="${p.id}" type="button">${practiced > 0 && practiced < total ? '继续刷题' : '练习模式'}</button>
+              <button class="btn btn-secondary btn-sm" data-action="recite" data-id="${p.id}" type="button">背题模式</button>
               <button class="btn btn-secondary btn-sm" data-action="exam" data-id="${p.id}" data-count="${total}" data-title="${escapeHtml(p.title)}" type="button">模拟考试</button>
               ${wrong > 0 ? `<button class="btn btn-ghost btn-sm" data-action="wrong" data-id="${p.id}" type="button">仅刷错题</button>` : ''}
               ${IS_STATIC ? '' : `<button class="btn btn-ghost btn-sm" data-action="batch-ai" data-id="${p.id}" data-title="${escapeHtml(p.title)}" type="button">批量生成 AI 解析</button>`}
@@ -1354,12 +1461,16 @@
   }
 
   function renderPaperFilterOptions() {
-    const sel = $('wb-paper-filter');
-    const prev = sel.value;
-    sel.innerHTML =
+    const html =
       '<option value="">全部套卷</option>' +
       state.papers.map((p) => `<option value="${p.id}">${escapeHtml(p.title)}</option>`).join('');
-    sel.value = prev;
+    ['wb-paper-filter', 'notes-paper-filter'].forEach((id) => {
+      const sel = $(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = html;
+      sel.value = prev;
+    });
   }
 
   function renderRecentExams() {
@@ -1802,6 +1913,8 @@
       }
       state.mode = wrongOnly ? 'wrongbook' : 'practice';
       state.studyTitle = res.paper.title;
+      state.studyReturnView = 'dashboard';
+      state.studyModeCustomLabel = '';
       state.studyPaperId = res.paper.id;
       state.questions = list;
       state.currentIndex = 0;
@@ -1825,13 +1938,59 @@
     }
   }
 
-  function startCustomPractice(questions, title = '专项刷题') {
+  async function startRecitePaper(paperId) {
+    try {
+      const res = await api(`/api/papers/${paperId}`);
+      startReciteQuestions(res.questions || [], res.paper.title, {
+        returnView: 'dashboard',
+        modeLabel: '背题模式 · 显示答案与解析',
+      });
+    } catch (e) {
+      toast(`打开背题模式失败：${e.message}`, 'error');
+    }
+  }
+
+  function startReciteQuestions(
+    questions,
+    title = '背题模式',
+    { startIndex = 0, focusNote = false, returnView = 'dashboard', modeLabel = '背题模式 · 显示答案与解析' } = {}
+  ) {
+    if (!questions.length) {
+      toast('没有可查看的题目', 'info');
+      return;
+    }
+    state.mode = 'recite';
+    state.studyTitle = title;
+    state.studyReturnView = returnView;
+    state.studyModeCustomLabel = modeLabel;
+    state.studyPaperId = null;
+    state.questions = questions.map((q) => ({ ...q }));
+    state.currentIndex = Math.max(0, Math.min(startIndex, state.questions.length - 1));
+    state.practiceResults = {};
+    state.multiSelections = {};
+    state.eliminated = {};
+    state.examSession = null;
+    state.examReport = null;
+    state.examFlagFilter = false;
+    $('chk-flagged-only').checked = false;
+    enterWorkbenchUI();
+    if (focusNote) {
+      setTimeout(() => {
+        $('q-note-input')?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        $('q-note-input')?.focus?.();
+      }, 60);
+    }
+  }
+
+  function startCustomPractice(questions, title = '专项刷题', returnView = 'wrongbook') {
     if (!questions.length) {
       toast('没有可练习的题目', 'info');
       return;
     }
     state.mode = 'wrongbook';
     state.studyTitle = title;
+    state.studyReturnView = returnView;
+    state.studyModeCustomLabel = '';
     state.studyPaperId = null;
     state.questions = questions.map((q) => ({ ...q }));
     state.currentIndex = 0;
@@ -1864,6 +2023,8 @@
       });
       state.mode = 'exam';
       state.studyTitle = state.examConfigPaper.title;
+      state.studyReturnView = 'dashboard';
+      state.studyModeCustomLabel = '';
       state.studyPaperId = state.examConfigPaper.id;
       state.questions = res.questions || [];
       state.currentIndex = 0;
@@ -1890,7 +2051,14 @@
     $('exam-report').hidden = true;
     $('study-paper-title').textContent = state.studyTitle;
     $('study-mode-label').textContent =
-      state.mode === 'exam' ? '模拟考试模式 · 隐藏解析' : state.mode === 'wrongbook' ? '错题 / 专项复习模式' : '即时练习模式';
+      state.studyModeCustomLabel ||
+      (state.mode === 'exam'
+        ? '模拟考试模式 · 隐藏解析'
+        : state.mode === 'recite'
+          ? '背题模式 · 显示答案与解析'
+          : state.mode === 'wrongbook'
+            ? '错题 / 专项复习模式'
+            : '即时练习模式');
     $('exam-timer').hidden = state.mode !== 'exam';
     $('btn-submit-exam').hidden = state.mode !== 'exam';
     $('sheet-exam-actions').hidden = state.mode !== 'exam';
@@ -2006,7 +2174,8 @@
     }
 
     // Options
-    const result = state.mode !== 'exam' ? state.practiceResults[q.id] : null;
+    const isRecite = state.mode === 'recite';
+    const result = state.mode !== 'exam' && !isRecite ? state.practiceResults[q.id] : null;
     const examSel = state.mode === 'exam' ? new Set(getExamDraftFor(q)) : null;
     const multiSel = state.multiSelections[q.id] || new Set();
     const elimSet = state.eliminated[q.id] || new Set();
@@ -2016,11 +2185,14 @@
     $('options-list').innerHTML = keys
       .map((k) => {
         const classes = ['opt-btn'];
-        const isElim = !result && elimSet.has(k);
+        const isElim = !result && !isRecite && elimSet.has(k);
         if (isMulti) classes.push('is-multi-opt');
         if (isElim) classes.push('is-eliminated');
         if (state.mode === 'exam') {
           if (examSel.has(k)) classes.push('is-selected');
+        } else if (isRecite) {
+          if ((q.answer || []).includes(k)) classes.push('is-correct');
+          else classes.push('is-dimmed');
         } else if (result) {
           const isAns = result.correct_answer.includes(k);
           const isSel = result.selected.includes(k);
@@ -2031,7 +2203,7 @@
           classes.push('is-selected');
         }
         return `
-          <button class="${classes.join(' ')}" type="button" data-opt="${k}" ${result ? 'disabled' : ''}>
+          <button class="${classes.join(' ')}" type="button" data-opt="${k}" ${result || isRecite ? 'disabled' : ''}>
             <span class="opt-letter">${k}</span>
             <span class="opt-text">${escapeHtml(opts[k])}</span>
             ${isElim ? '<span class="opt-elim-tag">已排除</span>' : ''}
@@ -2041,7 +2213,7 @@
 
     // Multi submit row
     const multiRow = $('multi-submit-row');
-    if (isMulti && state.mode !== 'exam' && !result) {
+    if (isMulti && state.mode !== 'exam' && !isRecite && !result) {
       multiRow.hidden = false;
       $('multi-hint').textContent = multiSel.size ? `已选：${Array.from(multiSel).sort().join('、')}` : '多选题：请选择所有正确项后提交';
       $('btn-multi-submit').disabled = multiSel.size === 0;
@@ -2052,8 +2224,27 @@
     // Verdict banner & explanation panels
     const banner = $('verdict-banner');
     const panels = $('study-panels');
-    if (result && state.mode !== 'exam') {
+    if (isRecite) {
       banner.hidden = false;
+      banner.classList.add('is-correct', 'is-recite');
+      banner.classList.remove('is-wrong');
+      const ansText = (q.answer || []).length ? q.answer.join('、') : '暂无答案';
+      const lastWrong = q.stats?.last_selected?.length && q.stats.last_is_correct === false
+        ? ` · 上次错选：${q.stats.last_selected.join('、')}`
+        : '';
+      $('verdict-main').textContent = `正确答案：${ansText}${lastWrong}`;
+
+      const ansImgBtn = $('btn-show-answer-img');
+      ansImgBtn.hidden = !q.answer_image;
+      const wbBtn = $('btn-toggle-wrongbook');
+      wbBtn.hidden = false;
+      wbBtn.textContent = q.stats?.in_wrongbook ? '移出错题本' : '加入错题本';
+
+      panels.hidden = false;
+      renderExplanationPanels(q);
+    } else if (result && state.mode !== 'exam') {
+      banner.hidden = false;
+      banner.classList.remove('is-recite');
       banner.classList.toggle('is-correct', result.is_correct);
       banner.classList.toggle('is-wrong', !result.is_correct);
       $('verdict-main').textContent = result.is_correct
@@ -2070,13 +2261,20 @@
       renderExplanationPanels(q);
     } else {
       banner.hidden = true;
+      banner.classList.remove('is-recite');
       panels.hidden = true;
     }
 
     // Prev / Next buttons
+    const returnLabel =
+      state.studyReturnView === 'wrongbook'
+        ? '返回错题本'
+        : state.studyReturnView === 'notes'
+          ? '返回笔记'
+          : '返回总览';
     $('btn-prev-q').disabled = state.currentIndex === 0;
     $('btn-next-q').textContent =
-      state.currentIndex === total - 1 ? (state.mode === 'exam' ? '前往交卷' : '返回总览') : '下一题';
+      state.currentIndex === total - 1 ? (state.mode === 'exam' ? '前往交卷' : returnLabel) : '下一题';
   }
 
   function renderExplanationPanels(q) {
@@ -2130,12 +2328,18 @@
   function renderAnswerSheet() {
     const grid = $('sheet-grid');
     const total = state.questions.length;
-    const answered =
-      state.mode === 'exam'
-        ? state.questions.filter((q) => getExamDraftFor(q).length > 0).length
-        : Object.keys(state.practiceResults).length;
-    $('sheet-summary-text').textContent = `已完成 ${answered} / ${total}`;
-    $('sheet-progress-mini').textContent = `${answered}/${total}`;
+    if (state.mode === 'recite') {
+      const notedCount = state.questions.filter((q) => String(q.user_note || '').trim()).length;
+      $('sheet-summary-text').textContent = `第 ${state.currentIndex + 1} / ${total} 题 · 已记笔记 ${notedCount} 题`;
+      $('sheet-progress-mini').textContent = `${state.currentIndex + 1}/${total}`;
+    } else {
+      const answered =
+        state.mode === 'exam'
+          ? state.questions.filter((q) => getExamDraftFor(q).length > 0).length
+          : Object.keys(state.practiceResults).length;
+      $('sheet-summary-text').textContent = `已完成 ${answered} / ${total}`;
+      $('sheet-progress-mini').textContent = `${answered}/${total}`;
+    }
 
     grid.innerHTML = state.questions
       .map((q, idx) => {
@@ -2147,6 +2351,9 @@
 
         if (state.mode === 'exam') {
           if (getExamDraftFor(q).length > 0) classes.push('is-answered');
+        } else if (state.mode === 'recite') {
+          if (String(q.user_note || '').trim()) classes.push('is-answered');
+          else if (q.stats?.in_wrongbook) classes.push('is-wrong');
         } else {
           const r = state.practiceResults[q.id];
           if (r) classes.push(r.is_correct ? 'is-correct' : 'is-wrong');
@@ -2160,6 +2367,7 @@
   }
 
   async function handleOptionClick(letter) {
+    if (state.mode === 'recite') return;
     const q = state.questions[state.currentIndex];
     if (!q) return;
     const isMulti = q.question_type === 'multi' || (q.answer && q.answer.length >= 2);
@@ -2250,6 +2458,15 @@
     }
   }
 
+  function flushPendingNoteSave() {
+    if (!state.noteSavePendingFn) return;
+    clearTimeout(state.noteSaveTimer);
+    state.noteSaveTimer = null;
+    const fn = state.noteSavePendingFn;
+    state.noteSavePendingFn = null;
+    fn();
+  }
+
   function scheduleSaveNote() {
     const q = state.questions[state.currentIndex];
     if (!q) return;
@@ -2257,19 +2474,25 @@
     clearTimeout(state.noteSaveTimer);
     const val = $('q-note-input').value;
     const save = async () => {
+      state.noteSavePendingFn = null;
       try {
         const res = await api(`/api/questions/${q.id}`, {
           method: 'PATCH',
           body: { user_note: val },
         });
         q.user_note = res.question.user_note;
+        if (state.mode === 'recite') renderAnswerSheet();
         $('note-save-state').textContent = '已保存';
       } catch {
         $('note-save-state').textContent = '保存失败';
       }
     };
-    if (IS_STATIC) save();
-    else state.noteSaveTimer = setTimeout(save, 500);
+    if (IS_STATIC) {
+      save();
+    } else {
+      state.noteSavePendingFn = save;
+      state.noteSaveTimer = setTimeout(save, 500);
+    }
   }
 
   async function toggleQuestionFlag() {
@@ -2330,6 +2553,7 @@
   }
 
   function goPrevQuestion() {
+    flushPendingNoteSave();
     if (state.currentIndex > 0) {
       state.currentIndex -= 1;
       renderCurrentQuestion();
@@ -2338,6 +2562,7 @@
   }
 
   function goNextQuestion() {
+    flushPendingNoteSave();
     if (state.currentIndex < state.questions.length - 1) {
       state.currentIndex += 1;
       renderCurrentQuestion();
@@ -2345,7 +2570,7 @@
     } else if (state.mode === 'exam') {
       confirmSubmitExam();
     } else {
-      switchView('dashboard');
+      switchView(state.studyReturnView || 'dashboard');
     }
   }
 
@@ -2801,10 +3026,251 @@
             <div class="wb-item-actions">
               <button class="btn btn-secondary btn-sm" data-wb-open="${q.id}" type="button">练习</button>
               ${st.in_wrongbook ? `<button class="btn btn-ghost btn-sm" data-wb-master="${q.id}" type="button">已掌握</button>` : ''}
+              <button class="btn btn-ghost btn-sm" data-wb-note="${q.id}" type="button">记笔记</button>
             </div>
           </div>`;
       })
       .join('');
+  }
+
+  // ==================== Notes Module (Question Notes + Free Notes) ====================
+  function formatShortTime(iso) {
+    return String(iso || '').slice(0, 16).replace('T', ' ');
+  }
+
+  async function loadNotes() {
+    const params = new URLSearchParams();
+    const paperId = $('notes-paper-filter')?.value || '';
+    const q = ($('notes-search-input')?.value || '').trim();
+    if (paperId) params.set('paper_id', paperId);
+    if (q) params.set('q', q);
+    try {
+      const res = await api(`/api/notes?${params.toString()}`);
+      state.questionNotes = res.question_notes || [];
+      state.freeNotes = res.free_notes || [];
+      renderNotesView();
+    } catch (e) {
+      toast(`加载笔记失败：${e.message}`, 'error');
+    }
+  }
+
+  function renderNotesView() {
+    const isQuestion = state.notesTab === 'question';
+    if ($('notes-q-count')) $('notes-q-count').textContent = state.questionNotes.length;
+    if ($('notes-free-count')) $('notes-free-count').textContent = state.freeNotes.length;
+    if ($('notes-paper-filter')) $('notes-paper-filter').hidden = !isQuestion;
+
+    const qList = $('notes-question-list');
+    const fList = $('notes-free-list');
+    const empty = $('notes-empty');
+    qsa('[data-notes-tab]').forEach((b) => b.classList.toggle('is-active', b.dataset.notesTab === state.notesTab));
+
+    if (isQuestion) {
+      fList.hidden = true;
+      if (!state.questionNotes.length) {
+        qList.hidden = true;
+        qList.innerHTML = '';
+        empty.hidden = false;
+        $('notes-empty-title').textContent = '暂无题目笔记';
+        $('notes-empty-desc').textContent = '在刷题、背题模式或错题本中点击「记笔记」，记录的内容会自动汇总到这里。';
+        $('btn-notes-empty-create').hidden = true;
+        return;
+      }
+      empty.hidden = true;
+      qList.hidden = false;
+      const paperMap = Object.fromEntries(state.papers.map((p) => [p.id, p.title]));
+      qList.innerHTML = state.questionNotes
+        .map((q) => {
+          const ansText = (q.answer || []).length ? q.answer.join('、') : '暂无';
+          return `
+            <div class="wb-item note-q-card" data-open-q-note="${q.id}" role="button" tabindex="0">
+              <div class="wb-item-main">
+                <div class="wb-item-meta">
+                  <span class="chip">${escapeHtml(paperMap[q.paper_id] || `套卷 #${q.paper_id}`)}</span>
+                  <span class="q-no-badge">第 ${q.q_no} 题</span>
+                  <span class="chip is-success">答案 ${escapeHtml(ansText)}</span>
+                  ${q.ai_explanation ? '<span class="chip is-primary">含 AI 解析</span>' : ''}
+                  ${q.official_explanation ? '<span class="chip">含原图解析</span>' : ''}
+                </div>
+                <div class="wb-item-stem">${escapeHtml(q.stem)}</div>
+                <div class="wb-item-note">笔记：${escapeHtml(q.user_note)}</div>
+              </div>
+              <div class="wb-item-actions">
+                <button class="btn btn-secondary btn-sm" data-open-q-note="${q.id}" type="button">查看</button>
+              </div>
+            </div>`;
+        })
+        .join('');
+    } else {
+      qList.hidden = true;
+      if (!state.freeNotes.length) {
+        fList.hidden = true;
+        fList.innerHTML = '';
+        empty.hidden = false;
+        $('notes-empty-title').textContent = '暂无自由笔记';
+        $('notes-empty-desc').textContent = '点击「新建自由笔记」，随时记录你的 PMP 知识点总结、口诀或备考心得。';
+        $('btn-notes-empty-create').hidden = false;
+        return;
+      }
+      empty.hidden = true;
+      fList.hidden = false;
+      fList.innerHTML = state.freeNotes
+        .map(
+          (n) => `
+          <article class="free-note-card" data-edit-free-note="${n.id}" role="button" tabindex="0">
+            <div class="free-note-card-head">
+              <h3 class="free-note-title">${escapeHtml(n.title || '无标题笔记')}</h3>
+              <span class="free-note-time">${escapeHtml(formatShortTime(n.updated_at || n.created_at))}</span>
+            </div>
+            <div class="free-note-preview">${escapeHtml(n.content || '（暂无正文内容）')}</div>
+            <div class="free-note-card-foot">
+              <button class="btn btn-secondary btn-sm" data-edit-free-note="${n.id}" type="button">编辑</button>
+              <button class="btn btn-danger-ghost btn-sm" data-del-free-note="${n.id}" type="button">删除</button>
+            </div>
+          </article>`
+        )
+        .join('');
+    }
+  }
+
+  function openQuestionNoteDetail(qid) {
+    const q = state.questionNotes.find((x) => x.id === qid);
+    if (!q) return;
+    state.activeQNoteDetail = q;
+    const paperMap = Object.fromEntries(state.papers.map((p) => [p.id, p.title]));
+    $('q-note-detail-title').textContent = `第 ${q.q_no} 题 · 题目笔记`;
+    const isMulti = q.question_type === 'multi' || (q.answer && q.answer.length >= 2);
+    $('q-note-detail-meta').innerHTML = `
+      <span class="chip">${escapeHtml(paperMap[q.paper_id] || `套卷 #${q.paper_id}`)}</span>
+      <span class="type-badge ${isMulti ? 'is-multi' : ''}">${isMulti ? '多选' : '单选'}</span>
+      ${q.stats?.in_wrongbook ? '<span class="chip is-danger">错题本中</span>' : ''}
+      ${q.is_starred ? '<span class="chip is-warn">已收藏</span>' : ''}
+    `;
+    $('q-note-detail-stem').textContent = q.stem;
+
+    const figBox = $('q-note-detail-figures');
+    if (q.stem_images?.length) {
+      figBox.hidden = false;
+      figBox.innerHTML = q.stem_images
+        .map((u) => `<img src="${escapeHtml(u)}" alt="题目配图" data-zoom="${escapeHtml(u)}">`)
+        .join('');
+    } else {
+      figBox.hidden = true;
+      figBox.innerHTML = '';
+    }
+
+    const opts = q.options || {};
+    const keys = LETTERS.filter((k) => opts[k] !== undefined && opts[k] !== '');
+    const ansSet = new Set(q.answer || []);
+    $('q-note-detail-options').innerHTML = keys
+      .map(
+        (k) => `
+        <div class="opt-btn ${ansSet.has(k) ? 'is-correct' : 'is-dimmed'}">
+          <span class="opt-letter">${k}</span>
+          <span class="opt-text">${escapeHtml(opts[k])}</span>
+        </div>`
+      )
+      .join('');
+
+    $('q-note-detail-answer').textContent = `正确答案：${(q.answer || []).length ? q.answer.join('、') : '暂无答案'}`;
+
+    const offWrap = $('q-note-detail-official-wrap');
+    if (q.official_explanation) {
+      offWrap.hidden = false;
+      $('q-note-detail-official').innerHTML = renderMarkdown(q.official_explanation);
+    } else {
+      offWrap.hidden = true;
+    }
+
+    const aiWrap = $('q-note-detail-ai-wrap');
+    if (q.ai_explanation) {
+      aiWrap.hidden = false;
+      $('q-note-detail-ai').innerHTML = renderMarkdown(q.ai_explanation);
+    } else {
+      aiWrap.hidden = true;
+    }
+
+    $('q-note-detail-input').value = q.user_note || '';
+    openModal('modal-q-note-detail');
+  }
+
+  async function saveQuestionNoteDetail() {
+    const q = state.activeQNoteDetail;
+    if (!q) return;
+    const note = $('q-note-detail-input').value;
+    const btn = $('btn-save-q-note-detail');
+    btn.disabled = true;
+    try {
+      await api(`/api/questions/${q.id}`, {
+        method: 'PATCH',
+        body: { user_note: note },
+      });
+      q.user_note = note;
+      closeModal('modal-q-note-detail');
+      toast(note.trim() ? '笔记已保存' : '已清空该题笔记', 'success');
+      await loadNotes();
+    } catch (e) {
+      toast(`保存失败：${e.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function openFreeNoteModal(noteId = null) {
+    state.editingFreeNoteId = noteId;
+    const existing = noteId ? state.freeNotes.find((n) => n.id === noteId) : null;
+    $('free-note-modal-title').textContent = existing ? '编辑自由笔记' : '新建自由笔记';
+    $('free-note-title').value = existing?.title || '';
+    $('free-note-content').value = existing?.content || '';
+    $('btn-delete-free-note').hidden = !existing;
+    openModal('modal-free-note');
+    setTimeout(() => $('free-note-content')?.focus?.(), 40);
+  }
+
+  async function saveFreeNote() {
+    const title = $('free-note-title').value.trim();
+    const content = $('free-note-content').value.trim();
+    if (!title && !content) {
+      return toast('请输入标题或笔记内容', 'error');
+    }
+    const btn = $('btn-save-free-note');
+    btn.disabled = true;
+    try {
+      if (state.editingFreeNoteId) {
+        await api(`/api/free-notes/${state.editingFreeNoteId}`, {
+          method: 'PATCH',
+          body: { title, content },
+        });
+        toast('自由笔记已更新', 'success');
+      } else {
+        await api('/api/free-notes', {
+          method: 'POST',
+          body: { title, content },
+        });
+        toast('自由笔记已创建', 'success');
+      }
+      state.notesTab = 'free';
+      closeModal('modal-free-note');
+      await loadNotes();
+    } catch (e) {
+      toast(`保存失败：${e.message}`, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function deleteFreeNote(noteId) {
+    const targetId = noteId ?? state.editingFreeNoteId;
+    if (!targetId) return;
+    if (!confirm('确定删除这条自由笔记吗？删除后无法恢复。')) return;
+    try {
+      await api(`/api/free-notes/${targetId}`, { method: 'DELETE' });
+      if (state.editingFreeNoteId === targetId) closeModal('modal-free-note');
+      toast('已删除笔记', 'success');
+      await loadNotes();
+    } catch (e) {
+      toast(`删除失败：${e.message}`, 'error');
+    }
   }
 
   // ==================== Event Bindings ====================
@@ -2916,6 +3382,12 @@
       state.exams = [];
       state.questions = [];
       state.wbItems = [];
+      state.questionNotes = [];
+      state.freeNotes = [];
+      state.activeQNoteDetail = null;
+      state.editingFreeNoteId = null;
+      if ($('notes-question-list')) $('notes-question-list').innerHTML = '';
+      if ($('notes-free-list')) $('notes-free-list').innerHTML = '';
       state.practiceResults = {};
       state.multiSelections = {};
       state.eliminated = {};
@@ -3023,6 +3495,7 @@
       if (!btn) return;
       const id = Number(btn.dataset.id);
       if (btn.dataset.action === 'practice') startPracticePaper(id, false);
+      if (btn.dataset.action === 'recite') startRecitePaper(id);
       if (btn.dataset.action === 'wrong') startPracticePaper(id, true);
       if (btn.dataset.action === 'exam') openExamConfig(id, btn.dataset.title, Number(btn.dataset.count));
       if (btn.dataset.action === 'batch-ai') openBatchAiModal(id, btn.dataset.title);
@@ -3147,7 +3620,10 @@
     $('btn-commit-import').addEventListener('click', commitImport);
 
     // Study workbench
-    $('btn-exit-study').addEventListener('click', () => switchView('dashboard'));
+    $('btn-exit-study').addEventListener('click', () => {
+      flushPendingNoteSave();
+      switchView(state.studyReturnView || 'dashboard');
+    });
     $('btn-prev-q').addEventListener('click', goPrevQuestion);
     $('btn-next-q').addEventListener('click', goNextQuestion);
     $('btn-q-flag').addEventListener('click', toggleQuestionFlag);
@@ -3181,6 +3657,7 @@
     };
 
     const toggleEliminateOption = (letter) => {
+      if (state.mode === 'recite') return;
       const q = state.questions[state.currentIndex];
       if (!q || (state.mode !== 'exam' && state.practiceResults[q.id])) return;
       if (!state.eliminated[q.id]) state.eliminated[q.id] = new Set();
@@ -3283,6 +3760,7 @@
     $('sheet-grid').addEventListener('click', (e) => {
       const btn = e.target.closest('[data-jump-idx]');
       if (!btn) return;
+      flushPendingNoteSave();
       state.currentIndex = Number(btn.dataset.jumpIdx);
       renderCurrentQuestion();
       renderAnswerSheet();
@@ -3392,6 +3870,19 @@
       startCustomPractice(state.wbItems, label);
     });
     $('wb-list').addEventListener('click', async (e) => {
+      const noteBtn = e.target.closest('[data-wb-note]');
+      if (noteBtn) {
+        const qid = Number(noteBtn.dataset.wbNote);
+        const idx = state.wbItems.findIndex((x) => x.id === qid);
+        const label = state.wbTab === 'wrong' ? '错题本' : state.wbTab === 'starred' ? '收藏夹' : '题库';
+        startReciteQuestions(state.wbItems, `${label} · 记笔记`, {
+          startIndex: Math.max(0, idx),
+          focusNote: true,
+          returnView: 'wrongbook',
+          modeLabel: '错题记笔记 · 显示答案与解析',
+        });
+        return;
+      }
       const openBtn = e.target.closest('[data-wb-open]');
       if (openBtn) {
         const qid = Number(openBtn.dataset.wbOpen);
@@ -3418,6 +3909,51 @@
       }
     });
 
+    // Notes module
+    qsa('[data-notes-tab]').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.notesTab = b.dataset.notesTab;
+        renderNotesView();
+      })
+    );
+    $('notes-paper-filter').addEventListener('change', loadNotes);
+    let notesSearchTimer = null;
+    $('notes-search-input').addEventListener('input', () => {
+      clearTimeout(notesSearchTimer);
+      notesSearchTimer = setTimeout(loadNotes, 260);
+    });
+    $('btn-new-free-note').addEventListener('click', () => openFreeNoteModal(null));
+    $('btn-notes-empty-create').addEventListener('click', () => openFreeNoteModal(null));
+    $('notes-question-list').addEventListener('click', (e) => {
+      const card = e.target.closest('[data-open-q-note]');
+      if (card) openQuestionNoteDetail(Number(card.dataset.openQNote));
+    });
+    $('notes-free-list').addEventListener('click', (e) => {
+      const delBtn = e.target.closest('[data-del-free-note]');
+      if (delBtn) {
+        e.stopPropagation?.();
+        deleteFreeNote(Number(delBtn.dataset.delFreeNote));
+        return;
+      }
+      const editCard = e.target.closest('[data-edit-free-note]');
+      if (editCard) openFreeNoteModal(Number(editCard.dataset.editFreeNote));
+    });
+    $('btn-save-q-note-detail').addEventListener('click', saveQuestionNoteDetail);
+    $('btn-q-note-open-recite').addEventListener('click', () => {
+      const q = state.activeQNoteDetail;
+      if (!q) return;
+      const idx = state.questionNotes.findIndex((x) => x.id === q.id);
+      closeModal('modal-q-note-detail');
+      startReciteQuestions(state.questionNotes, '题目笔记', {
+        startIndex: Math.max(0, idx),
+        focusNote: true,
+        returnView: 'notes',
+        modeLabel: '题目笔记 · 背题查看',
+      });
+    });
+    $('btn-save-free-note').addEventListener('click', saveFreeNote);
+    $('btn-delete-free-note').addEventListener('click', () => deleteFreeNote(state.editingFreeNoteId));
+
     // Keyboard shortcuts in study mode
     document.addEventListener('keydown', (e) => {
       if (state.view !== 'study' || !$('exam-report').hidden) return;
@@ -3436,6 +3972,7 @@
 
       const key = e.key.toUpperCase();
       if (LETTERS.includes(key)) {
+        if (state.mode === 'recite') return;
         const q = state.questions[state.currentIndex];
         if (q?.options?.[key]) {
           e.preventDefault();
@@ -3449,7 +3986,7 @@
         goNextQuestion();
       } else if (e.key === 'Enter') {
         const q = state.questions[state.currentIndex];
-        if (q && state.mode !== 'exam' && !state.practiceResults[q.id] && (q.question_type === 'multi' || q.answer?.length >= 2)) {
+        if (q && state.mode !== 'exam' && state.mode !== 'recite' && !state.practiceResults[q.id] && (q.question_type === 'multi' || q.answer?.length >= 2)) {
           const sel = Array.from(state.multiSelections[q.id] || []).sort();
           if (sel.length) submitPracticeAnswer(q, sel);
         }
@@ -3459,7 +3996,7 @@
         toggleQuestionFlag();
       } else if (key === 'E' && state.mode !== 'exam' && !IS_STATIC) {
         const q = state.questions[state.currentIndex];
-        if (q && state.practiceResults[q.id]) generateAiExplanation(false);
+        if (q && (state.mode === 'recite' || state.practiceResults[q.id])) generateAiExplanation(false);
       }
     });
   }

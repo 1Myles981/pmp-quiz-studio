@@ -53,6 +53,10 @@
             <span>错题与收藏</span>
             <span class="nav-badge" id="nav-wrong-badge" hidden>0</span>
           </button>
+          <button class="nav-tab" data-view="notes" type="button">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+            <span>笔记</span>
+          </button>
         </nav>
 
         <div class="topbar-actions">
@@ -541,10 +545,108 @@
           <p>切换筛选条件，或继续刷题积累错题与收藏。</p>
         </div>
       </section>
+
+      <!-- ==================== VIEW 5: NOTES ==================== -->
+      <section class="view" id="view-notes">
+        <div class="hero-row">
+          <div>
+            <h1 class="page-title">我的笔记</h1>
+          </div>
+          <button class="btn btn-primary" id="btn-new-free-note" type="button">+ 新建自由笔记</button>
+        </div>
+
+        <div class="card filter-card">
+          <div class="wb-tabs">
+            <button class="seg-btn is-active" data-notes-tab="question" type="button">题目笔记 <span class="tab-count" id="notes-q-count">0</span></button>
+            <button class="seg-btn" data-notes-tab="free" type="button">自由笔记 <span class="tab-count" id="notes-free-count">0</span></button>
+          </div>
+          <div class="wb-filters">
+            <select class="input" id="notes-paper-filter">
+              <option value="">全部套卷</option>
+            </select>
+            <input class="input wb-search" id="notes-search-input" type="search" placeholder="搜索题干、解析或笔记内容...">
+          </div>
+        </div>
+
+        <div class="wb-list" id="notes-question-list"></div>
+        <div class="free-notes-grid" id="notes-free-list" hidden></div>
+
+        <div class="empty-state" id="notes-empty" hidden>
+          <h3 id="notes-empty-title">暂无题目笔记</h3>
+          <p id="notes-empty-desc">在刷题、背题模式或错题本中点击「记笔记」，记录的内容会自动汇总到这里。</p>
+          <button class="btn btn-primary" id="btn-notes-empty-create" type="button" hidden>新建第一条自由笔记</button>
+        </div>
+      </section>
     </main>
   </div>
 
   <!-- ==================== MODALS ==================== -->
+  <!-- Question Note Detail Modal -->
+  <div class="modal-backdrop" id="modal-q-note-detail" hidden>
+    <div class="modal modal-lg">
+      <div class="modal-head">
+        <h3 id="q-note-detail-title">题目笔记详情</h3>
+        <button class="icon-btn" data-close-modal="modal-q-note-detail" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="q-badges" id="q-note-detail-meta"></div>
+        <div class="q-stem q-note-detail-stem" id="q-note-detail-stem"></div>
+        <div class="q-figures" id="q-note-detail-figures" hidden></div>
+        <div class="options-list q-note-detail-options" id="q-note-detail-options"></div>
+        <div class="verdict-banner is-correct is-recite" id="q-note-detail-answer"></div>
+        <div class="setting-block q-note-detail-section" id="q-note-detail-official-wrap" hidden>
+          <div class="setting-label-row"><strong>官方 / 原图解析</strong></div>
+          <div class="prose" id="q-note-detail-official"></div>
+        </div>
+        <div class="setting-block q-note-detail-section" id="q-note-detail-ai-wrap" hidden>
+          <div class="setting-label-row"><strong>DeepSeek AI 解析</strong></div>
+          <div class="prose ai-prose" id="q-note-detail-ai"></div>
+        </div>
+        <div class="field">
+          <label class="field-label" for="q-note-detail-input">我的专属笔记</label>
+          <textarea class="textarea note-textarea" id="q-note-detail-input" rows="4" placeholder="输入本题专属笔记..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot q-note-modal-foot">
+        <button class="btn btn-ghost btn-sm" id="btn-q-note-open-recite" type="button">背题视图打开</button>
+        <div class="modal-foot-right">
+          <button class="btn btn-secondary" data-close-modal="modal-q-note-detail" type="button">关闭</button>
+          <button class="btn btn-primary" id="btn-save-q-note-detail" type="button">保存笔记</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Free Note Create / Edit Modal -->
+  <div class="modal-backdrop" id="modal-free-note" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="free-note-modal-title">新建自由笔记</h3>
+        <button class="icon-btn" data-close-modal="modal-free-note" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="field">
+          <label class="field-label" for="free-note-title">标题（可选）</label>
+          <input class="input" id="free-note-title" type="text" maxlength="120" placeholder="例如：变更控制流程口诀、常见干扰项总结">
+        </div>
+        <div class="field">
+          <label class="field-label" for="free-note-content">笔记内容</label>
+          <textarea class="textarea free-note-textarea" id="free-note-content" rows="9" placeholder="自由记录你的 PMP 知识点总结、思维要点、易错概念或备考心得..."></textarea>
+        </div>
+      </div>
+      <div class="modal-foot q-note-modal-foot">
+        <button class="btn btn-danger-ghost" id="btn-delete-free-note" type="button" hidden>删除笔记</button>
+        <div class="modal-foot-right">
+          <button class="btn btn-secondary" data-close-modal="modal-free-note" type="button">取消</button>
+          <button class="btn btn-primary" id="btn-save-free-note" type="button">保存笔记</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <!-- Settings & LAN Access Modal -->
   <div class="modal-backdrop" id="modal-settings" hidden>
     <div class="modal">
