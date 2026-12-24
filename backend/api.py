@@ -129,12 +129,18 @@ def scan_folder():
         abort(400, "扫描目录不存在或不是文件夹")
     pdfs, images = [], []
     try:
-        for path in sorted(folder.iterdir(), key=lambda p: p.name.lower()):
+        candidates = sorted(folder.rglob("*"), key=lambda p: str(p.relative_to(folder)).lower())
+        for path in candidates:
+            rel = path.relative_to(folder)
+            if any(part.startswith(".") for part in rel.parts):
+                continue
+            if path.is_symlink() or path.is_junction():
+                continue
             ext = path.suffix.lower()
             if ext not in _IMAGES | _PDF or not path.is_file():
                 continue
             files = pdfs if ext == ".pdf" else images
-            files.append({"name": path.name, "path": str(path), "size": path.stat().st_size, "ext": ext})
+            files.append({"name": str(rel), "path": str(path), "size": path.stat().st_size, "ext": ext})
     except OSError:
         abort(400, "无法读取扫描目录")
     return {"folder": str(folder), "pdfs": pdfs, "images": images}

@@ -13,7 +13,7 @@ from backend.answer_parser import build_validation_report, parse_answer_text, pa
 from backend.pdf_parser import detect_question_type, parse_pdf, render_pdf_page
 
 
-SAMPLES = Path(r"D:\Project\PMP学习\课后习题")
+SAMPLES = Path(r"D:\Project\PMP学习\课后习题\第一次课题目")
 EXPECTED = {
     1: "C", 2: "B", 3: "D", 4: "B", 5: "B", 6: "B", 7: "D", 8: "B", 9: "A", 10: "C",
     11: "D", 12: "B", 13: "D", 14: "C", 15: "A", 16: "B", 17: "B", 18: "D", 19: "C", 20: "C",

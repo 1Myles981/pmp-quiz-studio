@@ -17,7 +17,7 @@ from app import create_app
 from backend import db
 
 
-SAMPLES = Path(r"D:\Project\PMP学习\课后习题")
+SAMPLES = Path(r"D:\Project\PMP学习\课后习题\第一次课题目")
 
 
 @pytest.fixture
