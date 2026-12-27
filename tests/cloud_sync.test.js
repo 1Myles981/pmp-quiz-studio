@@ -1137,7 +1137,12 @@ test('star and flag flush local note edits and keep the draft visible while savi
     assert.deepEqual(patches[0], { user_note: 'draft' });
     gate.resolve(reply({ question: patches[0] }));
     await page.runTimers();
-    assert.equal(patches.length, 2);
+    if (action === 'star') {
+      assert.equal(patches.length, 2);
+    } else {
+      assert.equal(patches.length, 1);
+      assert.equal(page.$('btn-q-flag').classList.contains('is-flagged'), true);
+    }
   }
 });
 
@@ -1271,4 +1276,74 @@ test('note detail saves changes before recite, keeps failed drafts open and skip
   await page.click('notes-question-list', { openQNote: '1' });
   await page.click('btn-q-note-open-recite');
   assert.equal(patches.length, 2);
+});
+
+test('hides star and wrong count before answering and resets doubt flag after session ends', async () => {
+  const cloud = server();
+  const twoQBank = {
+    papers: [{ id: 1, title: '双题隐藏卷', question_count: 2 }],
+    questions: [
+      { id: 1, paper_id: 1, q_no: 1, stem: 'Q1_STEM', options: { A: '甲', B: '乙' }, answer: ['A'] },
+      { id: 2, paper_id: 1, q_no: 2, stem: 'Q2_STEM', options: { A: '甲', B: '乙' }, answer: ['B'] },
+    ],
+  };
+  const page = await device(cloud, { bankData: twoQBank });
+
+  // First session: answer Q1 wrongly, star it, and flag it.
+  await page.practice();
+  assert.equal(page.$('btn-q-star').hidden, true);
+  assert.equal(page.$('q-wrong-tag').hidden, true);
+  await page.click('options-list', { opt: 'B' });
+  await tick();
+  assert.equal(page.$('btn-q-star').hidden, false);
+  assert.equal(page.$('q-wrong-tag').hidden, false);
+  assert.match(page.$('q-wrong-tag').textContent, /错 1 次/);
+  await page.click('btn-q-star');
+  await tick();
+  assert.equal(page.$('btn-q-star').classList.contains('is-starred'), true);
+  await page.click('btn-q-flag');
+  await tick();
+  assert.equal(page.$('btn-q-flag').classList.contains('is-flagged'), true);
+  assert.match(page.$('sheet-grid').innerHTML, /is-flagged/);
+  assert.equal(page.read().meta[1]?.is_flagged, undefined);
+
+  // Finish session (answer Q2) then start a fresh practice session on Q1.
+  await page.click('btn-next-q');
+  await tick();
+  await page.click('options-list', { opt: 'B' });
+  await tick();
+  await page.click('btn-exit-study');
+  await tick();
+
+  await page.practice();
+  // Before answering: star & wrong count are hidden, S shortcut is ignored, doubt flag is cleared.
+  assert.equal(page.$('btn-q-star').hidden, true);
+  assert.equal(page.$('q-wrong-tag').hidden, true);
+  assert.equal(page.$('btn-q-flag').classList.contains('is-flagged'), false);
+  assert.doesNotMatch(page.$('sheet-grid').innerHTML, /is-flagged/);
+  await page.document.fire('keydown', { key: 's', preventDefault() {} });
+  await tick();
+  assert.equal(page.read().meta[1].is_starred, true);
+
+  // After answering: both star (active) and updated wrong count appear.
+  await page.click('options-list', { opt: 'B' });
+  await tick();
+  assert.equal(page.$('btn-q-star').hidden, false);
+  assert.equal(page.$('btn-q-star').classList.contains('is-starred'), true);
+  assert.equal(page.$('q-wrong-tag').hidden, false);
+  assert.match(page.$('q-wrong-tag').textContent, /错 2 次/);
+
+  // Recite mode shows both star and wrong count immediately; exam mode hides both.
+  await page.click('btn-exit-study');
+  await tick();
+  await page.click('paper-grid', { id: '1', action: 'recite' });
+  await tick();
+  assert.equal(page.$('btn-q-star').hidden, false);
+  assert.equal(page.$('q-wrong-tag').hidden, false);
+
+  await page.click('btn-exit-study');
+  await tick();
+  await page.startExam();
+  assert.equal(page.$('btn-q-star').hidden, true);
+  assert.equal(page.$('q-wrong-tag').hidden, true);
 });

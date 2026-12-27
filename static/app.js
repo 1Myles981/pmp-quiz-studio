@@ -65,6 +65,7 @@
     submittingPracticeIds: new Set(),
     multiSelections: {}, // qId -> Set(letters)
     eliminated: {}, // qId -> Set(letters) excluded by long-press / right-click
+    sessionFlagged: new Set(), // temporary doubt flags for current practice/wrongbook/recite session
     examSession: null,
     examDraft: {}, // qId -> array of letters
     examFlagged: new Set(),
@@ -1160,6 +1161,7 @@
     state.practiceResults = {};
     state.multiSelections = {};
     state.eliminated = {};
+    state.sessionFlagged = new Set();
     state.examSession = null;
     state.examDraft = {};
     state.examFlagged = new Set();
@@ -1481,7 +1483,7 @@
     }
 
     if (state.mode === 'recite') {
-      if (total <= 1 || state.currentIndex <= 0) return clearCheckpoint(key);
+      if (total <= 1 || (state.currentIndex <= 0 && state.sessionFlagged.size === 0)) return clearCheckpoint(key);
       const map = readCheckpoints();
       map[key] = {
         key,
@@ -1492,6 +1494,7 @@
         currentIndex: state.currentIndex,
         totalCount: total,
         answeredCount: state.currentIndex + 1,
+        sessionFlagged: Array.from(state.sessionFlagged),
         updatedAt: new Date().toISOString(),
       };
       writeCheckpoints(map);
@@ -1508,7 +1511,8 @@
       answeredCount > 0 ||
       state.currentIndex > 0 ||
       hasAnySetValues(state.multiSelections) ||
-      hasAnySetValues(state.eliminated);
+      hasAnySetValues(state.eliminated) ||
+      state.sessionFlagged.size > 0;
     if (!meaningful) return clearCheckpoint(key);
 
     const map = readCheckpoints();
@@ -1524,6 +1528,7 @@
       practiceResults: { ...state.practiceResults },
       multiSelections: serializeSetMap(state.multiSelections),
       eliminated: serializeSetMap(state.eliminated),
+      sessionFlagged: Array.from(state.sessionFlagged),
       updatedAt: new Date().toISOString(),
     };
     writeCheckpoints(map);
@@ -1540,6 +1545,9 @@
     }
     state.multiSelections = deserializeSetMap(cp.multiSelections, validIds);
     state.eliminated = deserializeSetMap(cp.eliminated, validIds);
+    state.sessionFlagged = new Set(
+      Array.isArray(cp.sessionFlagged) ? cp.sessionFlagged.map(Number).filter((id) => validIds.has(id)) : []
+    );
 
     let nextIdx = 0;
     if (Array.isArray(cp.questionIds) && cp.questionIds[cp.currentIndex] !== undefined) {
@@ -1596,6 +1604,7 @@
       clearTimeout(examSyncTimer);
       examSyncTimer = null;
       stopExamTimer();
+      state.sessionFlagged = new Set();
       state.examSession = null;
       state.examDraft = {};
       state.examFlagged = new Set();
@@ -2256,6 +2265,7 @@
       state.practiceResults = {};
       state.multiSelections = {};
       state.eliminated = {};
+      state.sessionFlagged = new Set();
       state.examSession = null;
       state.examReport = null;
       state.examFlagFilter = false;
@@ -2334,6 +2344,7 @@
     state.practiceResults = {};
     state.multiSelections = {};
     state.eliminated = {};
+    state.sessionFlagged = new Set();
     state.examSession = null;
     state.examReport = null;
     state.examFlagFilter = false;
@@ -2372,6 +2383,7 @@
     state.practiceResults = {};
     state.multiSelections = {};
     state.eliminated = {};
+    state.sessionFlagged = new Set();
     state.examSession = null;
     state.examReport = null;
     state.examFlagFilter = false;
@@ -2433,6 +2445,7 @@
       state.examRemainingSec = Math.max(1, Number.isFinite(cp.examRemainingSec) ? cp.examRemainingSec : fallbackRem);
       state.examReport = null;
       state.examFlagFilter = false;
+      state.sessionFlagged = new Set();
       $('chk-flagged-only').checked = false;
       applyCheckpointToWorkbench(
         { questionIds: cp.questionIds, currentIndex: cp.currentIndex, eliminated: cp.eliminated },
@@ -2468,6 +2481,7 @@
       state.questions = res.questions || [];
       state.currentIndex = 0;
       state.eliminated = {};
+      state.sessionFlagged = new Set();
       state.examSession = res.session;
       state.examDraft = { ...(res.session.answers_draft || {}) };
       state.examFlagged = new Set((res.session.flagged || []).map((x) => Number(x)));
@@ -2588,8 +2602,12 @@
     typeBadge.textContent = isMulti ? `多选（${q.answer?.length || 2}项）` : '单选';
     typeBadge.classList.toggle('is-multi', isMulti);
 
+    const isRecite = state.mode === 'recite';
+    const result = state.mode !== 'exam' && !isRecite ? state.practiceResults[q.id] : null;
+    const showRevealMeta = isRecite || Boolean(result);
+
     const wrongTag = $('q-wrong-tag');
-    const showWrongTag = state.mode !== 'exam' && (q.stats?.in_wrongbook || q.stats?.wrong_count > 0);
+    const showWrongTag = showRevealMeta && (q.stats?.in_wrongbook || q.stats?.wrong_count > 0);
     wrongTag.hidden = !showWrongTag;
     if (showWrongTag) {
       wrongTag.textContent = q.stats?.wrong_count > 0 ? `错 ${q.stats.wrong_count} 次` : '错题';
@@ -2602,9 +2620,10 @@
       pageTag.hidden = true;
     }
 
-    const flagged = state.mode === 'exam' ? state.examFlagged.has(q.id) : !!q.is_flagged;
+    const flagged = state.mode === 'exam' ? state.examFlagged.has(q.id) : state.sessionFlagged.has(q.id);
     $('btn-q-flag').classList.toggle('is-flagged', flagged);
-    $('btn-q-star').classList.toggle('is-starred', !!q.is_starred);
+    $('btn-q-star').hidden = !showRevealMeta;
+    $('btn-q-star').classList.toggle('is-starred', showRevealMeta && !!q.is_starred);
     $('btn-q-edit').hidden = IS_STATIC || state.mode === 'exam';
 
     $('q-stem').textContent = q.stem;
@@ -2622,8 +2641,6 @@
     }
 
     // Options
-    const isRecite = state.mode === 'recite';
-    const result = state.mode !== 'exam' && !isRecite ? state.practiceResults[q.id] : null;
     const examSel = state.mode === 'exam' ? new Set(getExamDraftFor(q)) : null;
     const multiSel = state.multiSelections[q.id] || new Set();
     const elimSet = state.eliminated[q.id] || new Set();
@@ -2793,7 +2810,7 @@
 
     grid.innerHTML = state.questions
       .map((q, idx) => {
-        const flagged = state.mode === 'exam' ? state.examFlagged.has(q.id) : !!q.is_flagged;
+        const flagged = state.mode === 'exam' ? state.examFlagged.has(q.id) : state.sessionFlagged.has(q.id);
         if (state.mode === 'exam' && state.examFlagFilter && !flagged) return '';
         const classes = ['sheet-num'];
         if (idx === state.currentIndex) classes.push('is-current');
@@ -2975,22 +2992,17 @@
       renderAnswerSheet();
       return;
     }
-    try {
-      const res = await api(`/api/questions/${q.id}`, {
-        method: 'PATCH',
-        body: { is_flagged: !q.is_flagged },
-      });
-      q.is_flagged = res.question.is_flagged;
-      renderCurrentQuestion();
-      renderAnswerSheet();
-    } catch (e) {
-      toast(e.message, 'error');
-    }
+    if (state.sessionFlagged.has(q.id)) state.sessionFlagged.delete(q.id);
+    else state.sessionFlagged.add(q.id);
+    saveActiveCheckpoint();
+    renderCurrentQuestion();
+    renderAnswerSheet();
   }
 
   async function toggleQuestionStar() {
     const q = state.questions[state.currentIndex];
     if (!q) return;
+    if (state.mode !== 'recite' && !state.practiceResults[q.id]) return;
     flushPendingNoteSave();
     try {
       const res = await api(`/api/questions/${q.id}`, {
@@ -4306,6 +4318,7 @@
       state.questions = qsList;
       state.currentIndex = Math.max(0, idx);
       state.practiceResults = {};
+      state.sessionFlagged = new Set();
       items.forEach((it) => {
         state.practiceResults[it.question.id] = {
           selected: it.selected?.length ? it.selected : ['未答'],
