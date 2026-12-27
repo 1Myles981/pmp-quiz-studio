@@ -21,6 +21,7 @@
   let syncSession = 0;
   let pendingUrlUser = '';
   let authMode = 'login';
+  let authInFlight = false;
   let usernameCheckTimer = null;
   let usernameCheckSeq = 0;
   let usernameCheckState = { uid: '', status: 'idle' };
@@ -61,10 +62,11 @@
     questions: [],
     currentIndex: 0,
     practiceResults: {}, // qId -> { selected, is_correct, correct_answer }
+    submittingPracticeIds: new Set(),
     multiSelections: {}, // qId -> Set(letters)
     eliminated: {}, // qId -> Set(letters) excluded by long-press / right-click
     examSession: null,
-    examDraft: {}, // qNo or qId string -> array of letters (we key by q.id string AND keep compatibility)
+    examDraft: {}, // qId -> array of letters
     examFlagged: new Set(),
     examTimerId: null,
     examRemainingSec: 0,
@@ -308,6 +310,20 @@
       }));
   }
 
+  function normalizeExams(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .filter((s) => s && typeof s === 'object' && !Array.isArray(s))
+      .map((s) => {
+        const exam = { ...s };
+        for (const key of ['id', 'paper_id', 'duration_sec', 'elapsed_sec', 'correct_count', 'total_questions']) {
+          const value = typeof s[key] === 'string' ? Number(s[key]) : s[key];
+          exam[key] = Number.isFinite(value) ? value : 0;
+        }
+        return exam;
+      });
+  }
+
   function normalizeCheckpoints(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
     const out = {};
@@ -327,7 +343,7 @@
     return {
       stats: raw.stats && typeof raw.stats === 'object' ? raw.stats : {},
       meta: raw.meta && typeof raw.meta === 'object' ? raw.meta : {},
-      exams: Array.isArray(raw.exams) ? raw.exams : [],
+      exams: normalizeExams(raw.exams),
       next_exam_id: Number.isInteger(raw.next_exam_id) && raw.next_exam_id > 0 ? raw.next_exam_id : 1,
       free_notes: freeNotes,
       next_free_note_id: nextFreeId,
@@ -512,9 +528,12 @@
   }
 
   function refreshProgressView(store) {
-    if (state.view === 'study' && (state.examReport || (state.mode !== 'practice' && state.mode !== 'recite'))) {
-      cancelStudyTimers();
-      switchView('dashboard');
+    const stale = !hasStoreData(store) ||
+      (state.studyCheckpointKey && !store.checkpoints[state.studyCheckpointKey]) ||
+      (state.pendingResume && !store.checkpoints[state.pendingResume.key]);
+    if (stale) clearStudyProgress();
+    if (state.view === 'study' && (stale || state.examReport || (state.mode !== 'practice' && state.mode !== 'recite'))) {
+      switchView('dashboard', { skipCheckpointSave: true });
       return;
     }
     loadDashboard();
@@ -528,7 +547,6 @@
       }
       return next;
     });
-    if (!hasStoreData(store)) state.multiSelections = {};
     renderCurrentQuestion();
     renderAnswerSheet();
   }
@@ -819,7 +837,7 @@
     if (m && method === 'GET') {
       const sid = Number(m[1]);
       const session = store.exams.find((s) => s.id === sid);
-      if (!session) throw new Error('考试记录不存在');
+      if (!session) throw Object.assign(new Error('考试记录不存在'), { status: 404 });
       const paper = (bank.papers || []).find((p) => p.id === session.paper_id);
       const qs = (bank.questions || []).filter((q) => q.paper_id === session.paper_id).sort((a, b) => a.q_no - b.q_no).map((q) => mergeStaticQuestion(q, store));
       return { session, paper, questions: qs, attempts: [] };
@@ -968,7 +986,7 @@
     return {
       stats: data.stats && typeof data.stats === 'object' ? data.stats : {},
       meta: data.meta && typeof data.meta === 'object' ? data.meta : {},
-      exams: Array.isArray(data.exams) ? data.exams : [],
+      exams: normalizeExams(data.exams),
       next_exam_id: Number.isInteger(data.next_exam_id) && data.next_exam_id > 0 ? data.next_exam_id : 1,
       free_notes: freeNotes,
       next_free_note_id: Number.isInteger(data.next_free_note_id) && data.next_free_note_id > maxNoteId ? data.next_free_note_id : maxNoteId + 1,
@@ -986,12 +1004,12 @@
     const rawId = ($('user-id-input')?.value || '').trim();
     const uid = rawId ? sanitizeUserId(rawId) : '';
     const show = authMode === 'register' && rawId && usernameCheckState.uid === uid && usernameCheckState.status !== 'idle' && usernameCheckState.status !== 'unknown';
+    submitBtn.disabled = authInFlight || (!!show && usernameCheckState.status === 'exists');
     if (!show) {
       hint.hidden = true;
       hint.className = 'auth-check-hint';
       text.textContent = '';
       link.hidden = true;
-      submitBtn.disabled = false;
       return;
     }
     hint.hidden = false;
@@ -999,17 +1017,14 @@
       hint.className = 'auth-check-hint is-checking';
       text.textContent = '正在检测用户名...';
       link.hidden = true;
-      submitBtn.disabled = false;
     } else if (usernameCheckState.status === 'available') {
       hint.className = 'auth-check-hint is-available';
       text.textContent = '用户名可用';
       link.hidden = true;
-      submitBtn.disabled = false;
     } else if (usernameCheckState.status === 'exists') {
       hint.className = 'auth-check-hint is-taken';
       text.textContent = '用户名已存在请更换用户名或直接登录';
       link.hidden = false;
-      submitBtn.disabled = true;
     }
   }
 
@@ -1052,6 +1067,7 @@
   }
 
   function setAuthMode(mode, { keepUsername = true } = {}) {
+    if (!isStaticAuthenticated()) syncSession++;
     authMode = mode === 'register' ? 'register' : 'login';
     const isReg = authMode === 'register';
     const loginTab = $('tab-auth-login');
@@ -1078,7 +1094,7 @@
       $('user-pin-input').setAttribute('autocomplete', isReg ? 'new-password' : 'current-password');
     }
     if ($('btn-cloud-connect')) $('btn-cloud-connect').textContent = isReg ? '注册并开始刷题' : '登录';
-    if (state.cloudStatus === 'error') {
+    if (state.cloudStatus === 'error' || (authInFlight && !isStaticAuthenticated())) {
       state.cloudStatus = 'off';
       state.cloudError = '';
       updateCloudModalUI();
@@ -1130,8 +1146,26 @@
   function cancelStudyTimers() {
     clearTimeout(state.noteSaveTimer);
     state.noteSaveTimer = null;
+    state.noteSavePendingFn = null;
     clearTimeout(examSyncTimer);
     stopExamTimer();
+  }
+
+  function clearStudyProgress() {
+    cancelStudyTimers();
+    state.studyCheckpointKey = null;
+    state.pendingResume = null;
+    closeModal('modal-resume-mode');
+    state.questions = [];
+    state.practiceResults = {};
+    state.multiSelections = {};
+    state.eliminated = {};
+    state.examSession = null;
+    state.examDraft = {};
+    state.examFlagged = new Set();
+    state.examReport = null;
+    $('verdict-banner').hidden = true;
+    $('sheet-grid').innerHTML = '';
   }
 
   function activateStaticUser(next) {
@@ -1175,8 +1209,8 @@
     try {
       writeUserStore(store, action);
       if (reset) clearAllCheckpoints(uid);
-      cancelStudyTimers();
-      switchView('dashboard');
+      clearStudyProgress();
+      switchView('dashboard', { skipCheckpointSave: true });
       const ok = !pin || await syncCurrentUser();
       if (state.userId !== uid) return;
       const done = reset ? '已清空' : '已导入';
@@ -1447,7 +1481,7 @@
     }
 
     if (state.mode === 'recite') {
-      if (total <= 1 || state.currentIndex <= 0) return;
+      if (total <= 1 || state.currentIndex <= 0) return clearCheckpoint(key);
       const map = readCheckpoints();
       map[key] = {
         key,
@@ -1475,7 +1509,7 @@
       state.currentIndex > 0 ||
       hasAnySetValues(state.multiSelections) ||
       hasAnySetValues(state.eliminated);
-    if (!meaningful) return;
+    if (!meaningful) return clearCheckpoint(key);
 
     const map = readCheckpoints();
     map[key] = {
@@ -1552,14 +1586,20 @@
   }
 
   // ==================== Navigation ====================
-  function switchView(name) {
+  function switchView(name, { skipCheckpointSave = false } = {}) {
     if (state.view === 'study' && name !== 'study') {
-      flushPendingNoteSave();
-      saveActiveCheckpoint();
+      if (!skipCheckpointSave) {
+        flushPendingNoteSave();
+        saveActiveCheckpoint();
+        if (state.mode === 'exam' && !state.examReport) syncExamDraft();
+      }
       clearTimeout(examSyncTimer);
       examSyncTimer = null;
-      if (state.mode === 'exam') syncExamDraft();
       stopExamTimer();
+      state.examSession = null;
+      state.examDraft = {};
+      state.examFlagged = new Set();
+      state.studyCheckpointKey = null;
       closeSheetDrawer();
     }
     if (name === 'import' && IS_STATIC) return switchView('dashboard');
@@ -1753,7 +1793,9 @@
     wrap.hidden = false;
     list.innerHTML = submitted
       .map((s) => {
-        const acc = s.total_questions > 0 ? Math.round(((s.correct_count || 0) / s.total_questions) * 100) : 0;
+        const correct = Number(s.correct_count) || 0;
+        const total = Number(s.total_questions) || 0;
+        const acc = total > 0 ? Math.round((correct / total) * 100) : 0;
         const paper = state.papers.find((p) => p.id === s.paper_id);
         return `
           <div class="exam-history-row">
@@ -1762,7 +1804,7 @@
               <div class="muted-text">${escapeHtml((s.submitted_at || '').slice(0, 16).replace('T', ' '))} · 用时 ${formatDuration(s.elapsed_sec)}</div>
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
-              <span class="chip ${acc >= 70 ? 'is-success' : 'is-warn'}">${s.correct_count}/${s.total_questions} (${acc}%)</span>
+              <span class="chip ${acc >= 70 ? 'is-success' : 'is-warn'}">${correct}/${total} (${acc}%)</span>
               <button class="btn btn-ghost btn-sm" data-action="view-exam" data-id="${s.id}" type="button">查看复盘</button>
             </div>
           </div>`;
@@ -1814,6 +1856,9 @@
       state.selectedScanImages = new Set((data.images || []).map((i) => i.path));
       renderScanResults();
     } catch (e) {
+      state.scanData = null;
+      state.selectedScanPdf = null;
+      state.selectedScanImages.clear();
       box.innerHTML = `<p class="text-danger">${escapeHtml(e.message)}</p>`;
     }
   }
@@ -1927,13 +1972,15 @@
 
     qsList.forEach((q) => {
       const opts = Object.keys(q.options || {});
-      if (opts.length < 2) incomplete.push(q.q_no);
+      const filled = opts.filter((key) => String(q.options[key] || '').trim());
+      const complete = filled.length >= 2 && filled.length === opts.length;
+      if (!complete) incomplete.push(q.q_no);
       const ans = q.answer || [];
       if (!ans.length) {
         missing.push(q.q_no);
-      } else if (ans.some((a) => opts.length && !opts.includes(a))) {
+      } else if (ans.some((a) => !filled.includes(a))) {
         invalid.push(q.q_no);
-      } else if (opts.length >= 2) {
+      } else if (complete) {
         ok += 1;
       }
     });
@@ -2396,6 +2443,7 @@
       saveActiveCheckpoint();
       toast('已恢复上次模考进度', 'info', 1800);
     } catch (e) {
+      if (e.status !== 404) return toast(`未能恢复上次模考（${e.message}），请重试`, 'error');
       clearCheckpoint(key);
       toast(`未能恢复上次模考（${e.message}），请重新开始`, 'error');
       openExamConfig(paperId, title, count, { skipPrompt: true });
@@ -2490,7 +2538,7 @@
   }
 
   function getExamDraftFor(q) {
-    return state.examDraft[String(q.id)] || state.examDraft[String(q.q_no)] || [];
+    return state.examDraft[String(q.id)] || [];
   }
 
   function setExamDraftFor(q, letters) {
@@ -2690,6 +2738,8 @@
     // AI explanation
     $('ai-error-state').hidden = true;
     $('ai-loading-state').hidden = true;
+    $('btn-ai-explain').disabled = false;
+    $('btn-ai-regenerate').disabled = false;
     if (q.ai_explanation) {
       $('ai-empty-state').hidden = true;
       $('ai-result-wrap').hidden = false;
@@ -2770,6 +2820,9 @@
     if (state.mode === 'recite') return;
     const q = state.questions[state.currentIndex];
     if (!q) return;
+    if (state.eliminated[q.id]?.has(letter) && (state.mode === 'exam' || !state.practiceResults[q.id])) {
+      return toast(`选项 ${letter} 已排除，长按或右键可恢复`, 'info', 1400);
+    }
     const isMulti = q.question_type === 'multi' || (q.answer && q.answer.length >= 2);
 
     if (state.mode === 'exam') {
@@ -2803,6 +2856,8 @@
   }
 
   async function submitPracticeAnswer(q, selected) {
+    if (state.practiceResults[q.id] || state.submittingPracticeIds.has(q.id)) return;
+    state.submittingPracticeIds.add(q.id);
     try {
       const res = await api('/api/practice/submit', {
         method: 'POST',
@@ -2820,12 +2875,15 @@
       renderAnswerSheet();
     } catch (e) {
       toast(`提交失败：${e.message}`, 'error');
+    } finally {
+      state.submittingPracticeIds.delete(q.id);
     }
   }
 
   async function generateAiExplanation(forceRefresh = false) {
     const q = state.questions[state.currentIndex];
     if (!q || state.mode === 'exam') return;
+    const isCurrent = () => state.view === 'study' && state.questions[state.currentIndex]?.id === q.id;
 
     const presetKey = $('ai-preset-select').value;
     const preset = AI_PRESETS[presetKey] || AI_PRESETS['flash-fast'];
@@ -2848,16 +2906,20 @@
         },
       });
       Object.assign(q, res.question);
+      if (!isCurrent()) return;
       renderExplanationPanels(q);
       toast(res.cached ? '已加载本地缓存解析' : 'DeepSeek 解析生成完成', 'success');
     } catch (e) {
+      if (!isCurrent()) return;
       $('ai-error-state').hidden = false;
       $('ai-error-state').textContent = e.code === 'missing_api_key' ? `${e.message}（点击右上角设置可查看配置命令）` : `生成失败：${e.message}`;
       if (!q.ai_explanation) $('ai-empty-state').hidden = false;
     } finally {
-      $('ai-loading-state').hidden = true;
-      $('btn-ai-explain').disabled = false;
-      $('btn-ai-regenerate').disabled = false;
+      if (isCurrent()) {
+        $('ai-loading-state').hidden = true;
+        $('btn-ai-explain').disabled = false;
+        $('btn-ai-regenerate').disabled = false;
+      }
     }
   }
 
@@ -2876,6 +2938,7 @@
     $('note-save-state').textContent = '保存中...';
     clearTimeout(state.noteSaveTimer);
     const val = $('q-note-input').value;
+    q.user_note = val;
     const save = async () => {
       state.noteSavePendingFn = null;
       try {
@@ -2883,6 +2946,7 @@
           method: 'PATCH',
           body: { user_note: val },
         });
+        if (q.user_note !== val) return;
         q.user_note = res.question.user_note;
         if (state.mode === 'recite') renderAnswerSheet();
         $('note-save-state').textContent = '已保存';
@@ -2901,6 +2965,7 @@
   async function toggleQuestionFlag() {
     const q = state.questions[state.currentIndex];
     if (!q) return;
+    flushPendingNoteSave();
     if (state.mode === 'exam') {
       if (state.examFlagged.has(q.id)) state.examFlagged.delete(q.id);
       else state.examFlagged.add(q.id);
@@ -2926,6 +2991,7 @@
   async function toggleQuestionStar() {
     const q = state.questions[state.currentIndex];
     if (!q) return;
+    flushPendingNoteSave();
     try {
       const res = await api(`/api/questions/${q.id}`, {
         method: 'PATCH',
@@ -3007,6 +3073,7 @@
       state.studyCheckpointKey = null;
       showExamReport(res);
     } catch (e) {
+      if (state.mode === 'exam' && state.examSession && state.examRemainingSec > 0) startExamTimer();
       toast(`交卷失败：${e.message}`, 'error');
     }
   }
@@ -3017,7 +3084,7 @@
       const s = res.session;
       const items = (res.questions || []).map((q) => {
         const draft = s.answers_draft || {};
-        const sel = draft[String(q.id)] || draft[String(q.q_no)] || [];
+        const sel = draft[String(q.id)] || [];
         const ans = q.answer || [];
         const ok = sel.length > 0 && [...sel].sort().join(',') === [...ans].sort().join(',');
         return { question: q, selected: sel, correct_answer: ans, is_correct: ok, is_unanswered: sel.length === 0 };
@@ -3033,7 +3100,7 @@
           total_questions: items.length,
           answered_count: answered,
           correct_count: correct,
-          wrong_count: answered - correct,
+          wrong_count: items.length - correct,
           unanswered_count: items.length - answered,
           accuracy: items.length > 0 ? Math.round((10000 * correct) / items.length) / 100 : 0,
           elapsed_sec: s.elapsed_sec,
@@ -3395,7 +3462,9 @@
     btn.title = isAsc ? '当前从少到多排序，点击切换为倒序' : '当前从多到少排序，点击切换为顺序';
   }
 
+  let wrongbookLoadSeq = 0;
   async function loadWrongbook() {
+    const seq = ++wrongbookLoadSeq;
     updateWrongbookSortBtn();
     const params = new URLSearchParams();
     const paperId = $('wb-paper-filter').value;
@@ -3411,10 +3480,11 @@
     }
     try {
       const res = await api(`/api/wrongbook?${params.toString()}`);
+      if (seq !== wrongbookLoadSeq) return;
       state.wbItems = res.items || [];
       renderWrongbookList();
     } catch (e) {
-      toast(`加载失败：${e.message}`, 'error');
+      if (seq === wrongbookLoadSeq) toast(`加载失败：${e.message}`, 'error');
     }
   }
 
@@ -3460,7 +3530,9 @@
     return String(iso || '').slice(0, 16).replace('T', ' ');
   }
 
+  let notesLoadSeq = 0;
   async function loadNotes() {
+    const seq = ++notesLoadSeq;
     const params = new URLSearchParams();
     const paperId = $('notes-paper-filter')?.value || '';
     const q = ($('notes-search-input')?.value || '').trim();
@@ -3468,11 +3540,12 @@
     if (q) params.set('q', q);
     try {
       const res = await api(`/api/notes?${params.toString()}`);
+      if (seq !== notesLoadSeq) return;
       state.questionNotes = res.question_notes || [];
       state.freeNotes = res.free_notes || [];
       renderNotesView();
     } catch (e) {
-      toast(`加载笔记失败：${e.message}`, 'error');
+      if (seq === notesLoadSeq) toast(`加载笔记失败：${e.message}`, 'error');
     }
   }
 
@@ -3759,6 +3832,7 @@
       toast(ok ? '已同步最新进度' : '同步失败，请检查网络', ok ? 'success' : 'error');
     });
     $('btn-cloud-connect').addEventListener('click', async () => {
+      if (authInFlight) return;
       const rawId = $('user-id-input').value.trim();
       if (!rawId) {
         return toast('请输入用户名', 'error');
@@ -3772,17 +3846,22 @@
       if (mode === 'register' && usernameCheckState.uid === uid && usernameCheckState.status === 'exists') {
         return toast('用户名已存在请更换用户名或直接登录', 'error');
       }
-      const ok = await syncProgress(uid, pin, true, mode);
-      if (ok && state.userId === uid) {
+      authInFlight = true;
+      $('btn-cloud-connect').disabled = true;
+      try {
+        const ok = await syncProgress(uid, pin, true, mode);
+        if (!ok || state.userId !== uid) return;
         $('user-pin-input').value = '';
         pendingUrlUser = '';
         clearTimeout(usernameCheckTimer);
         usernameCheckTimer = null;
         usernameCheckSeq++;
         usernameCheckState = { uid: '', status: 'idle' };
-        renderUsernameCheckHint();
         closeModal('modal-user');
         updateUserPill();
+      } finally {
+        authInFlight = false;
+        renderUsernameCheckHint();
       }
     });
     $('btn-cloud-disconnect').addEventListener('click', () => {
@@ -3793,7 +3872,7 @@
       usernameCheckTimer = null;
       usernameCheckSeq++;
       usernameCheckState = { uid: '', status: 'idle' };
-      cancelStudyTimers();
+      clearStudyProgress();
       const oldUid = state.userId;
       if (oldUid) setSavedPin('', oldUid);
       localStorage.removeItem(STATIC_ACTIVE_USER_KEY);
@@ -3802,23 +3881,13 @@
       state.papers = [];
       state.summary = null;
       state.exams = [];
-      state.questions = [];
       state.wbItems = [];
       state.questionNotes = [];
       state.freeNotes = [];
       state.activeQNoteDetail = null;
       state.editingFreeNoteId = null;
-      state.studyCheckpointKey = null;
-      state.pendingResume = null;
       if ($('notes-question-list')) $('notes-question-list').innerHTML = '';
       if ($('notes-free-list')) $('notes-free-list').innerHTML = '';
-      state.practiceResults = {};
-      state.multiSelections = {};
-      state.eliminated = {};
-      state.examSession = null;
-      state.examDraft = {};
-      state.examFlagged = new Set();
-      state.examReport = null;
       state.cloudStatus = 'off';
       state.cloudLastAt = '';
       state.cloudError = '';
@@ -4154,13 +4223,7 @@
       }
       const btn = e.target.closest('[data-opt]');
       if (!btn || btn.disabled) return;
-      const q = state.questions[state.currentIndex];
-      const opt = btn.dataset.opt;
-      if (q && state.eliminated[q.id]?.has(opt) && (state.mode === 'exam' || !state.practiceResults[q.id])) {
-        toast(`选项 ${opt} 已排除，长按或右键可恢复`, 'info', 1400);
-        return;
-      }
-      handleOptionClick(opt);
+      handleOptionClick(btn.dataset.opt);
     });
     $('btn-multi-submit').addEventListener('click', () => {
       const q = state.questions[state.currentIndex];
@@ -4399,9 +4462,18 @@
       if (editCard) openFreeNoteModal(Number(editCard.dataset.editFreeNote));
     });
     $('btn-save-q-note-detail').addEventListener('click', saveQuestionNoteDetail);
-    $('btn-q-note-open-recite').addEventListener('click', () => {
+    $('btn-q-note-open-recite').addEventListener('click', async () => {
       const q = state.activeQNoteDetail;
       if (!q) return;
+      const note = $('q-note-detail-input').value;
+      if (note !== (q.user_note || '')) {
+        try {
+          await api(`/api/questions/${q.id}`, { method: 'PATCH', body: { user_note: note } });
+          q.user_note = note;
+        } catch (e) {
+          return toast(`保存失败：${e.message}`, 'error');
+        }
+      }
       const idx = state.questionNotes.findIndex((x) => x.id === q.id);
       closeModal('modal-q-note-detail');
       startReciteQuestions(state.questionNotes, '题目笔记', {
@@ -4416,6 +4488,7 @@
 
     // Keyboard shortcuts in study mode
     document.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (state.view !== 'study' || !$('exam-report').hidden) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
@@ -4476,7 +4549,7 @@
     const persistStudyOnLeave = () => {
       flushPendingNoteSave();
       saveActiveCheckpoint();
-      if (state.mode === 'exam') syncExamDraft();
+      if (state.view === 'study' && state.mode === 'exam' && !state.examReport) syncExamDraft();
     };
     window.addEventListener('pagehide', persistStudyOnLeave);
     window.addEventListener('beforeunload', persistStudyOnLeave);

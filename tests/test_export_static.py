@@ -3,8 +3,28 @@ import json
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from app import create_app
 from scripts.export_static import export_static
+
+
+@pytest.mark.parametrize("source, output", [
+    ("media", "."),
+    ("media/paper_1", "."),
+    ("media", "media/site"),
+])
+def test_export_rejects_overlapping_media(tmp_path, source, output):
+    db_path = tmp_path / "quiz.db"
+    db_path.touch()
+    media_dir = tmp_path / source
+    media_dir.mkdir(parents=True)
+    original = media_dir / "answer.png"
+    original.write_bytes(b"original")
+
+    with pytest.raises(ValueError, match="Output media directory overlaps source media directory"):
+        export_static(db_path, media_dir, tmp_path / output)
+    assert original.read_bytes() == b"original"
 
 
 def test_export_static_strips_personal_data_and_rewrites_urls(tmp_path):

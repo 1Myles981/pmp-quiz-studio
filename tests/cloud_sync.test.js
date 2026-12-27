@@ -8,6 +8,13 @@ const bank = {
   papers: [{ id: 1, title: '试卷', question_count: 1 }],
   questions: [{ id: 1, paper_id: 1, q_no: 1, options: { A: '甲', B: '乙' }, answer: ['A'] }],
 };
+const studyBank = {
+  papers: [{ ...bank.papers[0], question_count: 2 }],
+  questions: [
+    { ...bank.questions[0], id: 2, answer: ['A', 'B'] },
+    { ...bank.questions[0], id: 3, q_no: 2 },
+  ],
+};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const key = id => 'pmp_studio_v1::user::' + id;
 const pinKey = id => 'pmp_studio_v1::pin::' + id;
@@ -42,7 +49,7 @@ function server() {
 }
 
 // Separate browser globals, clocks and storage. Only the simulated RPC server is shared.
-async function device(cloud, { id = 'probe', url, bankData = bank, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config } = {}) {
+async function device(cloud, { id = 'probe', url, bankData = bank, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config, localApi } = {}) {
   const elements = new Map();
   const timers = new Map();
   const messages = [];
@@ -62,21 +69,27 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
         contains: n => classes.has(n),
       },
       appendChild(el) { messages.push(el.textContent); }, remove() {}, querySelector: element,
-      setAttribute() {}, focus() {},
+      setAttribute() {}, focus() {}, scrollIntoView() {},
       addEventListener(name, fn) { (listeners[name] ??= []).push(fn); },
       fire(name, event) { return Promise.all((listeners[name] || []).map(fn => fn(event))); },
     };
   }
   function $(name) {
-    if (!elements.has(name)) elements.set(name, element());
+    if (!elements.has(name)) elements.set(name, { ...element(), id: name });
     return elements.get(name);
   }
   const location = new URL(url ?? ('https://example.test/app/' + (id ? '?u=' + encodeURIComponent(id) : '')));
-  const window = { ...element(), PMP_STATIC_MODE: true, location, history: { replaceState(_s, _t, next) { if (next) location.href = new URL(next, location.href).href; } }, scrollTo() {} };
+  const window = { ...element(), PMP_STATIC_MODE: !localApi, location, history: { replaceState(_s, _t, next) { if (next) location.href = new URL(next, location.href).href; } }, scrollTo() {} };
+  $('folder-tab').dataset = { importTab: 'folder' };
   const document = {
     ...element(), visibilityState: 'visible', body: element(), getElementById: $, createElement: element,
     currentScript: { src: 'https://example.test/app.js?v=1234abcd' },
-    querySelectorAll: () => [], querySelector: () => null,
+    querySelectorAll(sel) {
+      if (sel === '.view') return [$('view-study'), $('view-dashboard')];
+      if (sel === '[data-import-tab]') return [$('folder-tab')];
+      return [];
+    },
+    querySelector: () => null,
   };
   const click = (name, dataset = {}) => $(name).fire('click', {
     target: {
@@ -103,6 +116,11 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
       await click('paper-grid', { id: '1', action: 'practice' });
       await tick();
     },
+    async startExam() {
+      await click('paper-grid', { id: '1', action: 'exam', count: String(bankData.questions.length), title: '试卷' });
+      await click('btn-confirm-start-exam');
+      await tick();
+    },
     async answer() {
       await this.practice();
       await click('options-list', { opt: 'B' });
@@ -124,16 +142,27 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
     },
   };
   vm.runInNewContext(source, {
-    window, document, URL, URLSearchParams, crypto, TextEncoder, confirm: () => true,
+    window, document, URL, URLSearchParams, crypto, TextEncoder, FormData, confirm: () => true,
     Date: class extends Date { static now() { return Date.now() + skew; } },
     setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
-    setInterval(fn, ms) { page.interval = fn; }, clearInterval() {},
+    setInterval(fn, ms) {
+      if (ms === 1000) page.examTimer = fn;
+      else page.interval = fn;
+      return fn;
+    },
+    clearInterval(fn) { if (page.examTimer === fn) page.examTimer = null; },
     localStorage: {
       getItem: k => storage.get(k) ?? null,
       setItem: (k, v) => storage.set(k, v),
       removeItem: k => storage.delete(k),
     },
     async fetch(url, opts) {
+      if (localApi) {
+        if (url === '/api/health' || url === '/api/exams') return reply({});
+        if (url === '/api/papers') return reply({ papers: bankData.papers });
+        if (url === '/api/papers/1') return reply({ paper: bankData.papers[0], questions: structuredClone(bankData.questions) });
+        return localApi(url, opts);
+      }
       if (url === './data/bank.json') return reply(bankData);
       if (url === './cloud_sync.json') {
         await config?.();
@@ -860,4 +889,386 @@ test('unfinished recite and exam modes sync checkpoints across PC and phone and 
   await pc.reset();
   assertEmpty(cloud.rows.get('probe').payload);
   assert.deepEqual(cloud.rows.get('probe').payload.checkpoints, {});
+});
+
+test('reset during study discards the checkpoint and pending exam draft', async () => {
+  for (const mode of ['practice', 'exam']) {
+    const cloud = server();
+    const pc = await device(cloud, { bankData: studyBank });
+    if (mode === 'exam') await pc.startExam();
+    else await pc.practice();
+    await pc.click('options-list', { opt: 'A' });
+    assert.ok(pc.read().checkpoints[mode + ':paper:1']);
+    await pc.reset();
+    await pc.window.fire('pagehide');
+    await pc.runTimers();
+    assert.deepEqual(pc.read().checkpoints, {});
+    assert.deepEqual(cloud.rows.get('probe').payload.checkpoints, {});
+    assertEmpty(cloud.rows.get('probe').payload);
+    assert.ok(pc.$('view-dashboard').classList.contains('is-active'));
+    assert.ok(!pc.examTimer);
+  }
+});
+
+test('remote reset clears active study and dismisses a dashboard resume prompt', async () => {
+  const cloud = server();
+  const pc = await device(cloud, { bankData: studyBank });
+  await pc.practice();
+  await pc.click('options-list', { opt: 'A' });
+  await pc.runTimers();
+  const phone = await device(cloud, { bankData: studyBank });
+  await phone.practice();
+  assert.equal(phone.$('modal-resume-mode').hidden, false);
+  const other = await device(cloud);
+  await other.reset();
+  for (const page of [pc, phone]) {
+    await page.window.fire('focus');
+    await tick();
+    assert.equal(page.$('modal-resume-mode').hidden, true);
+    await page.click('btn-resume-continue');
+    await tick();
+    assert.ok(!page.$('view-study').classList.contains('is-active'));
+    await page.window.fire('pagehide');
+    await page.runTimers();
+    assert.deepEqual(page.read().checkpoints, {});
+  }
+  assert.deepEqual(cloud.rows.get('probe').payload.checkpoints, {});
+});
+
+test('removal of the active checkpoint ends study even when other progress remains', async () => {
+  const cloud = server();
+  const pc = await device(cloud, { bankData: studyBank });
+  await pc.practice();
+  await pc.click('options-list', { opt: 'A' });
+  await pc.runTimers();
+  const remote = cloud.rows.get('probe').payload;
+  remote.checkpoints = {};
+  remote.meta[2] = { user_note: 'keep me' };
+  await pc.window.fire('focus');
+  await tick();
+  assert.ok(pc.$('view-dashboard').classList.contains('is-active'));
+  await pc.window.fire('pagehide');
+  await pc.runTimers();
+  assert.deepEqual(pc.read().checkpoints, {});
+  assert.equal(pc.read().meta[2].user_note, 'keep me');
+});
+
+test('dashboard pagehide and visibilitychange cannot replace newer exam answers or flags', async () => {
+  const cloud = server();
+  const pc = await device(cloud);
+  await pc.startExam();
+  await pc.click('options-list', { opt: 'A' });
+  await pc.click('btn-q-flag');
+  await pc.click('btn-exit-study');
+  await tick();
+  await pc.runTimers();
+  const exam = cloud.rows.get('probe').payload.exams[0];
+  assert.deepEqual(exam.answers_draft, { 1: ['A'] });
+  assert.deepEqual(exam.flagged, [1]);
+  exam.answers_draft = { 1: ['B'] };
+  exam.flagged = [];
+  await pc.window.fire('focus');
+  await tick();
+  assert.deepEqual(pc.read().exams[0].answers_draft, { 1: ['B'] });
+  pc.document.visibilityState = 'hidden';
+  await pc.document.fire('visibilitychange');
+  await pc.window.fire('pagehide');
+  await pc.runTimers();
+  assert.deepEqual(pc.read().exams[0].answers_draft, { 1: ['B'] });
+  assert.deepEqual(cloud.rows.get('probe').payload.exams[0].flagged, []);
+});
+
+test('clearing the last selection or returning to the first recite question clears progress', async () => {
+  const page = await device(server(), { bankData: studyBank });
+  await page.practice();
+  await page.click('options-list', { opt: 'A' });
+  assert.ok(page.read().checkpoints['practice:paper:1']);
+  await page.click('options-list', { opt: 'A' });
+  assert.deepEqual(page.read().checkpoints, {});
+  await page.click('btn-exit-study');
+  await page.click('paper-grid', { id: '1', action: 'recite' });
+  await tick();
+  await page.click('btn-next-q');
+  assert.ok(page.read().checkpoints['recite:paper:1']);
+  await page.click('btn-prev-q');
+  assert.deepEqual(page.read().checkpoints, {});
+});
+
+test('exam drafts use question IDs only and historical reports count unanswered as wrong', async () => {
+  const page = await device(server(), { bankData: studyBank });
+  await page.startExam();
+  await page.click('options-list', { opt: 'A' });
+  await page.click('options-list', { opt: 'B' });
+  assert.equal(page.$('sheet-progress-mini').textContent, '1/2');
+  await page.click('btn-next-q');
+  assert.doesNotMatch(page.$('options-list').innerHTML, /is-selected/);
+  await page.click('btn-submit-exam');
+  await tick();
+  const counts = () => ['correct', 'wrong', 'unanswered'].map(name => page.$('report-' + name).textContent);
+  assert.deepEqual(counts(), [1, 1, 1]);
+  await page.click('btn-report-back');
+  await tick();
+  page.$('report-items').innerHTML = '';
+  await page.click('exam-history-list', { id: '1' });
+  await tick();
+  assert.equal(page.$('exam-report').hidden, false);
+  assert.deepEqual(counts(), [1, 1, 1]);
+  assert.match(page.$('report-items').innerHTML, /你的答案：未答/);
+});
+
+test('imported exam numbers are finite and cannot inject markup into recent exams', async () => {
+  const page = await device(server());
+  const bad = '<img src=x>';
+  await page.click('btn-user-profile');
+  page.$('import-sync-textarea').value = JSON.stringify({ exams: [
+    { id: '7', paper_id: '1', status: 'submitted', correct_count: bad, total_questions: '10', elapsed_sec: 'Infinity', duration_sec: '120' },
+    { id: bad, status: 'submitted', correct_count: '3', total_questions: bad },
+  ] });
+  await page.click('btn-import-sync-code');
+  await tick();
+  const [first, second] = page.read().exams;
+  assert.deepEqual([first.id, first.paper_id, first.correct_count, first.total_questions, first.elapsed_sec, first.duration_sec], [7, 1, 0, 10, 0, 120]);
+  assert.deepEqual([second.id, second.correct_count, second.total_questions], [0, 3, 0]);
+  const html = page.$('exam-history-list').innerHTML;
+  assert.doesNotMatch(html, /<img/);
+  assert.ok(html.includes('0/10 (0%)') && html.includes('3/0 (0%)'));
+});
+
+test('failed submission restarts the exam timer only if time remains', async () => {
+  const page = await device(null, { localApi(url) {
+    if (url === '/api/exams/start') return reply({
+      session: { id: 1, duration_sec: 1, status: 'in_progress' }, questions: bank.questions,
+    });
+    throw Error('offline');
+  } });
+  await page.startExam();
+  const first = page.examTimer;
+  assert.ok(first);
+  await page.click('btn-submit-exam');
+  await tick();
+  assert.ok(page.examTimer && page.examTimer !== first);
+  page.examTimer();
+  await tick();
+  assert.equal(page.examTimer, null);
+  assert.equal(page.messages.filter(msg => msg.includes('交卷失败')).length, 2);
+});
+
+test('temporary resume failure preserves exam progress, 404 clears it and offers restart', async () => {
+  const sessions = 'pmp_local_sessions_v1';
+  const checkpoint = JSON.stringify({ 'exam:paper:1': { mode: 'exam', totalCount: 1, examSessionId: 42 } });
+  let attempts = 0;
+  const page = await device(null, { storage: new Map([[sessions, checkpoint]]), localApi() {
+    if (++attempts === 1) throw Error('offline');
+    return { ...reply({ error: 'missing' }), ok: false, status: 404 };
+  } });
+  for (const missing of [false, true]) {
+    await page.click('paper-grid', { id: '1', action: 'exam', count: '1' });
+    assert.equal(page.$('modal-resume-mode').hidden, false);
+    await page.click('btn-resume-continue');
+    await tick();
+    assert.equal(page.storage.get(sessions), missing ? undefined : checkpoint);
+    assert.equal(page.$('modal-exam-config').hidden, !missing);
+    assert.match(page.messages.at(-1), missing ? /missing/ : /offline/);
+  }
+});
+
+test('local practice ignores duplicate clicks in flight and allows retry after failure', async () => {
+  const gate = Promise.withResolvers();
+  const posts = [];
+  const page = await device(null, { localApi(url, opts) {
+    posts.push([url, opts.method, JSON.parse(opts.body).question_id]);
+    if (posts.length === 1) return gate.promise;
+    return reply({ selected: ['B'], correct_answer: ['A'], is_correct: false, question: { stats: { wrong_count: 1 } } });
+  } });
+  await page.practice();
+  await page.click('options-list', { opt: 'B' });
+  await page.click('options-list', { opt: 'B' });
+  assert.deepEqual(posts, [['/api/practice/submit', 'POST', 1]]);
+  gate.reject(Error('offline'));
+  await tick();
+  await page.click('options-list', { opt: 'B' });
+  await tick();
+  assert.equal(posts.length, 2);
+  assert.match(page.$('sheet-grid').innerHTML, /is-wrong/);
+});
+
+test('late AI success or failure cannot touch another question or its pending request', async () => {
+  for (const fail of [false, true]) {
+    const first = Promise.withResolvers();
+    const next = Promise.withResolvers();
+    const page = await device(null, { bankData: studyBank, localApi: url =>
+      url === '/api/questions/2/ai-explain' ? first.promise : next.promise });
+    await page.click('paper-grid', { id: '1', action: 'recite' });
+    await tick();
+    await page.click('btn-ai-explain');
+    await page.click('btn-next-q');
+    assert.equal(page.$('btn-ai-explain').disabled, false);
+    await page.click('btn-ai-explain');
+    page.$('q-note-input').value = 'new draft';
+    if (fail) first.reject(Error('offline'));
+    else first.resolve(reply({ question: { ai_explanation: 'stale', user_note: 'old note' } }));
+    await tick();
+    assert.equal(page.$('q-note-input').value, 'new draft');
+    assert.equal(page.$('ai-error-state').hidden, true);
+    assert.equal(page.$('ai-loading-state').hidden, false);
+    assert.equal(page.$('btn-ai-explain').disabled, true);
+    next.resolve(reply({ question: { ai_explanation: 'second' } }));
+    await tick();
+    assert.match(page.$('ai-explain-body').innerHTML, /second/);
+    assert.equal(page.$('btn-ai-explain').disabled, false);
+  }
+});
+
+test('star and flag flush local note edits and keep the draft visible while saving', async () => {
+  for (const action of ['star', 'flag']) {
+    const gate = Promise.withResolvers();
+    const patches = [];
+    const page = await device(null, { localApi(url, opts) {
+      const body = JSON.parse(opts.body);
+      patches.push(body);
+      return 'user_note' in body ? gate.promise : reply({ question: body });
+    } });
+    await page.click('paper-grid', { id: '1', action: 'recite' });
+    await tick();
+    page.$('q-note-input').value = 'draft';
+    await page.$('q-note-input').fire('input');
+    await page.click('btn-q-' + action);
+    assert.equal(page.$('q-note-input').value, 'draft');
+    assert.deepEqual(patches[0], { user_note: 'draft' });
+    gate.resolve(reply({ question: patches[0] }));
+    await page.runTimers();
+    assert.equal(patches.length, 2);
+  }
+});
+
+test('study keyboard skips modified shortcuts and excluded answers', async () => {
+  const page = await device(server());
+  await page.practice();
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+    await page.document.fire('keydown', { key: 'a', [modifier]: true, preventDefault: () => assert.fail(modifier) });
+  }
+  await page.$('options-list').fire('contextmenu', {
+    target: { closest: () => ({ dataset: { opt: 'A' } }) }, preventDefault() {},
+  });
+  await page.document.fire('keydown', { key: 'a', preventDefault() {} });
+  await tick();
+  assert.match(page.messages.at(-1), /选项 A 已排除/);
+  assert.deepEqual(page.read().stats, {});
+  await page.document.fire('keydown', { key: 'b', preventDefault() {} });
+  await tick();
+  assert.equal(page.read().stats[1].wrong_count, 1);
+});
+
+test('wrongbook and notes ignore earlier responses that arrive last', async () => {
+  for (const [filter, list] of [['wb-paper-filter', 'wb-list'], ['notes-paper-filter', 'notes-question-list']]) {
+    const gate = Promise.withResolvers();
+    const result = stem => {
+      const questions = [{ ...bank.questions[0], stem, user_note: 'note' }];
+      return reply({ items: questions, question_notes: questions });
+    };
+    const page = await device(null, { localApi: url => url.includes('paper_id=1') ? result('latest') : gate.promise });
+    const old = page.$(filter).fire('change');
+    page.$(filter).value = '1';
+    await page.$(filter).fire('change');
+    assert.match(page.$(list).innerHTML, /latest/);
+    gate.resolve(result('stale'));
+    await old;
+    assert.match(page.$(list).innerHTML, /latest/);
+  }
+});
+
+test('switching auth tabs invalidates in-flight login or registration without accepting a late result', async () => {
+  for (const mode of ['login', 'register']) {
+    const cloud = server();
+    if (mode === 'login') cloud.rows.set('alice', { pin: '1234', payload: {} });
+    const page = await device(cloud, { id: null });
+    await page.click('tab-auth-' + mode);
+    page.$('user-id-input').value = 'alice';
+    page.$('user-pin-input').value = '1234';
+    const gate = Promise.withResolvers();
+    cloud.afterLoad = () => gate.promise;
+    const request = page.click('btn-cloud-connect');
+    await tick();
+    assert.equal(page.$('btn-cloud-connect').disabled, true);
+    await page.click(mode === 'login' ? 'tab-auth-register' : 'tab-auth-login');
+    await tick();
+    assert.equal(page.$('btn-cloud-connect').disabled, true);
+    gate.resolve();
+    await request;
+    assert.equal(page.$('modal-user').hidden, false);
+    assert.equal(page.storage.has(pinKey('alice')), false);
+    assert.equal(page.storage.has('pmp_active_user_id'), false);
+    assert.equal(cloud.saves.length, 0);
+    assert.equal(page.$('btn-cloud-connect').disabled, mode === 'login');
+    await page.click('tab-auth-login');
+    assert.equal(page.$('btn-cloud-connect').disabled, false);
+  }
+});
+
+test('folder scan failure cannot reuse a previous PDF or its images', async () => {
+  let scans = 0;
+  const previews = [];
+  const page = await device(null, { localApi(url, opts) {
+    if (url === '/api/import/scan-folder') {
+      if (++scans === 2) throw Error('unreadable');
+      return reply({ pdfs: [{ path: 'paper.pdf' }], images: [{ path: 'answer.png' }] });
+    }
+    previews.push(JSON.parse(opts.body));
+    return reply({ questions: [] });
+  } });
+  await page.click('folder-tab');
+  await page.click('btn-scan-folder');
+  await page.click('btn-scan-folder');
+  assert.match(page.$('scan-results').innerHTML, /unreadable/);
+  await page.click('btn-run-preview');
+  assert.equal(previews.length, 0);
+  assert.match(page.messages.at(-1), /请先扫描/);
+  await page.click('scan-results', { scanPdf: 'new.pdf' });
+  await page.click('btn-run-preview');
+  assert.deepEqual(previews[0].answer_paths, []);
+});
+
+test('preview rejects empty and whitespace option values even with two other options', async () => {
+  const page = await device(null, { localApi: url => url === '/api/import/scan-folder'
+    ? reply({ pdfs: [{ path: 'paper.pdf' }] })
+    : reply({ questions: [
+      { q_no: 1, options: { A: 'one', B: '' }, answer: ['B'] },
+      { q_no: 2, options: { A: 'x', B: 'y', C: '   ' }, answer: ['A'] },
+      { q_no: 3, options: { A: 'x', B: 'y' }, answer: ['B'] },
+    ] }) });
+  await page.click('folder-tab');
+  await page.click('btn-scan-folder');
+  await page.click('btn-run-preview');
+  assert.match(page.$('validation-pills').innerHTML, /选项不完整：1, 2/);
+  assert.match(page.$('commit-summary-preview').textContent, /核验通过 1 题/);
+});
+
+test('note detail saves changes before recite, keeps failed drafts open and skips unchanged notes', async () => {
+  const patches = [];
+  const gate = Promise.withResolvers();
+  const page = await device(null, { localApi(url, opts) {
+    if (url.startsWith('/api/notes?')) return reply({ question_notes: [{ ...bank.questions[0], user_note: 'old' }] });
+    patches.push([url, opts.method, JSON.parse(opts.body)]);
+    if (patches.length === 1) throw Error('offline');
+    return gate.promise;
+  } });
+  await page.$('notes-paper-filter').fire('change');
+  await page.click('notes-question-list', { openQNote: '1' });
+  page.$('q-note-detail-input').value = 'new';
+  await page.click('btn-q-note-open-recite');
+  assert.equal(page.$('modal-q-note-detail').hidden, false);
+  assert.equal(page.$('q-note-detail-input').value, 'new');
+  assert.match(page.messages.at(-1), /offline/);
+  const retry = page.click('btn-q-note-open-recite');
+  assert.equal(page.$('modal-q-note-detail').hidden, false);
+  gate.resolve(reply({ question: { user_note: 'new' } }));
+  await retry;
+  assert.deepEqual(patches[1], ['/api/questions/1', 'PATCH', { user_note: 'new' }]);
+  assert.equal(page.$('modal-q-note-detail').hidden, true);
+  assert.equal(page.$('q-note-input').value, 'new');
+  await page.click('btn-exit-study');
+  await tick();
+  await page.click('notes-question-list', { openQNote: '1' });
+  await page.click('btn-q-note-open-recite');
+  assert.equal(patches.length, 2);
 });

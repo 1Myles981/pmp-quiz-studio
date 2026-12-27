@@ -100,9 +100,12 @@ def _media_folder(name):
 
 def _local_path(value):
     name = _text(value)
-    if not name or "\0" in name or name.startswith(("\\\\", "//")):
+    if not name or "\0" in name or name.startswith(("\\\\", "//", "/\\", "\\/")):
         abort(400, "请选择有效的本地路径")
-    return Path(name).resolve()
+    path = Path(name).resolve()
+    if path.drive.startswith("\\\\"):
+        abort(400, "请选择有效的本地路径")
+    return path
 
 
 def _extension(name, allowed):

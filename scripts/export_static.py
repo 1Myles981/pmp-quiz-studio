@@ -46,6 +46,9 @@ def export_static(
 
     out_data = out_dir / "data"
     out_media = out_dir / "media"
+    resolved_media = out_media.resolve()
+    if resolved_media.is_relative_to(media_dir) or media_dir.is_relative_to(resolved_media):
+        raise ValueError("Output media directory overlaps source media directory")
     if out_media.exists():
         shutil.rmtree(out_media)
     out_data.mkdir(parents=True, exist_ok=True)

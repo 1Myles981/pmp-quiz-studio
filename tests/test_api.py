@@ -2,7 +2,7 @@ import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from io import BytesIO
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from uuid import uuid4
 
 import pymupdf
@@ -149,6 +149,21 @@ def test_multipart_preview_and_commit_rollback(client, files):
     assert client.post("/api/import/commit", json=preview).status_code == 200
     paper = client.get("/api/papers/1").json
     assert paper["questions"][0]["stem_images"] == paper["paper"]["answer_images"] == ["/media/paper_1/answer_1.png"]
+
+
+@pytest.mark.parametrize("prefix", ["//", "\\\\", "/\\", "\\/"])
+def test_scan_rejects_network_paths_before_resolution(client, monkeypatch, prefix):
+    def unexpected_resolve(path):
+        pytest.fail("Network path reached filesystem resolution")
+
+    monkeypatch.setattr(Path, "resolve", unexpected_resolve)
+    response = client.post("/api/import/scan-folder", json={"folder": prefix + "host/share"})
+    assert response.status_code == 400
+
+
+def test_scan_rejects_resolved_network_drive(client, monkeypatch):
+    monkeypatch.setattr(Path, "resolve", lambda path: PureWindowsPath("//host/share/folder"))
+    assert client.post("/api/import/scan-folder", json={"folder": "local"}).status_code == 400
 
 
 def test_invalid_sources_and_media_paths(app, client, files, tmp_path):
