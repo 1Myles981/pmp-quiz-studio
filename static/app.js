@@ -257,7 +257,8 @@
       Object.keys(store.stats || {}).length > 0 ||
       Object.keys(store.meta || {}).length > 0 ||
       (store.exams || []).length > 0 ||
-      (store.free_notes || []).length > 0
+      (store.free_notes || []).length > 0 ||
+      Object.keys(store.checkpoints || {}).length > 0
     );
   }
 
@@ -307,6 +308,15 @@
       }));
   }
 
+  function normalizeCheckpoints(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    Object.entries(raw).forEach(([k, v]) => {
+      if (k && v && typeof v === 'object' && !Array.isArray(v)) out[k] = v;
+    });
+    return out;
+  }
+
   function normalizeStorePayload(raw) {
     if (!raw || typeof raw !== 'object') return emptyUserStore();
     const freeNotes = normalizeFreeNotes(raw.free_notes);
@@ -321,6 +331,7 @@
       next_exam_id: Number.isInteger(raw.next_exam_id) && raw.next_exam_id > 0 ? raw.next_exam_id : 1,
       free_notes: freeNotes,
       next_free_note_id: nextFreeId,
+      checkpoints: normalizeCheckpoints(raw.checkpoints),
       client_updated_at: Number.isFinite(Number(raw.client_updated_at)) ? Number(raw.client_updated_at) : 0,
       reset_id: typeof raw.reset_id === 'string' ? raw.reset_id : '',
     };
@@ -534,6 +545,7 @@
       next_exam_id: 1,
       free_notes: [],
       next_free_note_id: 1,
+      checkpoints: {},
       client_updated_at: 0,
       reset_id: '',
     };
@@ -948,7 +960,7 @@
     }
     const parsed = JSON.parse(jsonStr);
     const data = parsed && parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams && !data.free_notes)) {
+    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams && !data.free_notes && !data.checkpoints)) {
       throw new Error('同步数据格式无效');
     }
     const freeNotes = normalizeFreeNotes(data.free_notes);
@@ -960,6 +972,7 @@
       next_exam_id: Number.isInteger(data.next_exam_id) && data.next_exam_id > 0 ? data.next_exam_id : 1,
       free_notes: freeNotes,
       next_free_note_id: Number.isInteger(data.next_free_note_id) && data.next_free_note_id > maxNoteId ? data.next_free_note_id : maxNoteId + 1,
+      checkpoints: normalizeCheckpoints(data.checkpoints),
     };
   }
 
@@ -1309,22 +1322,36 @@
   }
 
   function readCheckpoints(uid = state.userId) {
+    if (IS_STATIC) {
+      if (!uid) return {};
+      return normalizeCheckpoints(readUserStore(uid).checkpoints);
+    }
     const key = sessionStorageKey(uid);
     if (!key) return {};
     try {
       const raw = JSON.parse(localStorage.getItem(key) || '{}');
-      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+      return normalizeCheckpoints(raw);
     } catch {
       return {};
     }
   }
 
   function writeCheckpoints(map, uid = state.userId) {
+    const nextMap = normalizeCheckpoints(map);
+    if (IS_STATIC) {
+      if (!uid || uid !== state.userId) return;
+      const store = readUserStore(uid);
+      if (JSON.stringify(store.checkpoints || {}) === JSON.stringify(nextMap)) return;
+      store.checkpoints = nextMap;
+      writeUserStore(store);
+      localStorage.removeItem(`${STATIC_SESSION_PREFIX}${uid}`);
+      return;
+    }
     const key = sessionStorageKey(uid);
     if (!key) return;
     try {
-      if (Object.keys(map).length === 0) localStorage.removeItem(key);
-      else localStorage.setItem(key, JSON.stringify(map));
+      if (Object.keys(nextMap).length === 0) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(nextMap));
     } catch {
       // ignore quota errors for ephemeral session checkpoints
     }
@@ -1529,6 +1556,8 @@
     if (state.view === 'study' && name !== 'study') {
       flushPendingNoteSave();
       saveActiveCheckpoint();
+      clearTimeout(examSyncTimer);
+      examSyncTimer = null;
       if (state.mode === 'exam') syncExamDraft();
       stopExamTimer();
       closeSheetDrawer();
@@ -2440,9 +2469,9 @@
         stopExamTimer();
         toast('时间到，正在自动交卷...', 'info');
         submitExam();
-      } else {
-        if (state.examElapsedSec % 5 === 0) saveActiveCheckpoint();
-        if (state.examElapsedSec % 15 === 0) syncExamDraft();
+      } else if (state.examElapsedSec % 15 === 0) {
+        saveActiveCheckpoint();
+        syncExamDraft();
       }
     }, 1000);
   }
@@ -2476,6 +2505,8 @@
   }
 
   async function syncExamDraft() {
+    clearTimeout(examSyncTimer);
+    examSyncTimer = null;
     if (state.mode !== 'exam' || !state.examSession) return;
     try {
       await api(`/api/exams/${state.examSession.id}`, {

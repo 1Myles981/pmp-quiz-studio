@@ -741,7 +741,7 @@ test('repeated wrong answers accumulate wrong_count and wrongbook sorts desc/asc
   assert.ok(html.indexOf('Q1_MARKER') < html.indexOf('Q2_MARKER'), 'expected Q1 before Q2 again in desc order');
 });
 
-test('unfinished practice mode saves checkpoint across reload and prompts continue vs restart', async () => {
+test('unfinished practice mode syncs checkpoint across PC and phone and prompts continue vs restart', async () => {
   const cloud = server();
   const twoQBank = {
     papers: [{ id: 1, title: '双题进度卷', question_count: 2 }],
@@ -752,57 +752,57 @@ test('unfinished practice mode saves checkpoint across reload and prompts contin
   };
   const pc = await device(cloud, { bankData: twoQBank });
 
-  // Start practice, answer Q1 only (1/2 unfinished), exit to dashboard.
+  // PC starts practice, answers Q1 only (1/2 unfinished), exits and syncs to cloud.
   await pc.practice();
   await pc.click('options-list', { opt: 'A' });
   await tick();
   assert.equal(pc.$('verdict-banner').hidden, false);
   await pc.click('btn-exit-study');
   await tick();
+  await pc.runTimers();
+  assert.ok(cloud.rows.get('probe').payload.checkpoints['practice:paper:1']);
 
-  // Simulate closing and reopening the browser tab with same storage.
-  const reloaded = await device(cloud, { bankData: twoQBank, storage: pc.storage });
-  await reloaded.practice();
-  assert.equal(reloaded.$('modal-resume-mode').hidden, false);
-  assert.match(reloaded.$('resume-modal-title').textContent, /练习模式/);
-  assert.match(reloaded.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
+  // Brand-new phone device (empty local cache except PIN) pulls checkpoint from Supabase.
+  const phone = await device(cloud, { bankData: twoQBank });
+  await phone.practice();
+  assert.equal(phone.$('modal-resume-mode').hidden, false);
+  assert.match(phone.$('resume-modal-title').textContent, /练习模式/);
+  assert.match(phone.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
 
-  // Continue restores Q1 answered result.
-  await reloaded.click('btn-resume-continue');
+  // Continue on phone restores Q1 answered result.
+  await phone.click('btn-resume-continue');
   await tick();
-  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
-  assert.equal(reloaded.$('verdict-banner').hidden, false);
-  assert.equal(reloaded.$('q-stem').textContent, 'Q1_STEM');
+  assert.equal(phone.$('modal-resume-mode').hidden, true);
+  assert.equal(phone.$('verdict-banner').hidden, false);
+  assert.equal(phone.$('q-stem').textContent, 'Q1_STEM');
 
-  // Move to Q2 and answer it (2/2 completed) -> checkpoint auto-clears.
-  await reloaded.click('btn-next-q');
+  // Finish Q2 on phone (2/2 completed) -> checkpoint auto-clears in cloud.
+  await phone.click('btn-next-q');
   await tick();
-  await reloaded.click('options-list', { opt: 'B' });
+  await phone.click('options-list', { opt: 'B' });
   await tick();
-  await reloaded.click('btn-exit-study');
+  await phone.runTimers();
+  assert.equal(cloud.rows.get('probe').payload.checkpoints['practice:paper:1'], undefined);
+  await phone.click('btn-exit-study');
   await tick();
-  await reloaded.practice();
-  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
+  await phone.practice();
+  assert.equal(phone.$('modal-resume-mode').hidden, true);
 
-  // Create another partial progress then choose Restart.
-  await reloaded.click('btn-exit-study');
+  // Create partial progress, reopen, choose Restart -> starts clean at Q1 unanswered.
+  await phone.click('options-list', { opt: 'A' });
   await tick();
-  // Restart from Q1, answer Q1, exit, reopen, choose Restart -> starts clean at Q1 unanswered.
-  await reloaded.practice();
-  await reloaded.click('options-list', { opt: 'A' });
+  await phone.click('btn-exit-study');
   await tick();
-  await reloaded.click('btn-exit-study');
+  await phone.practice();
+  assert.equal(phone.$('modal-resume-mode').hidden, false);
+  await phone.click('btn-resume-restart');
   await tick();
-  await reloaded.practice();
-  assert.equal(reloaded.$('modal-resume-mode').hidden, false);
-  await reloaded.click('btn-resume-restart');
-  await tick();
-  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
-  assert.equal(reloaded.$('q-stem').textContent, 'Q1_STEM');
-  assert.equal(reloaded.$('verdict-banner').hidden, true);
+  assert.equal(phone.$('modal-resume-mode').hidden, true);
+  assert.equal(phone.$('q-stem').textContent, 'Q1_STEM');
+  assert.equal(phone.$('verdict-banner').hidden, true);
 });
 
-test('unfinished recite and exam modes save checkpoints and restore on continue', async () => {
+test('unfinished recite and exam modes sync checkpoints across PC and phone and clear on reset', async () => {
   const cloud = server();
   const twoQBank = {
     papers: [{ id: 1, title: '双题综合卷', question_count: 2 }],
@@ -813,7 +813,7 @@ test('unfinished recite and exam modes save checkpoints and restore on continue'
   };
   const pc = await device(cloud, { bankData: twoQBank });
 
-  // Recite mode: move to Q2, exit, reopen -> prompts -> continue restores Q2.
+  // Recite mode on PC: move to Q2, exit, sync -> brand-new phone resumes at Q2.
   await pc.click('paper-grid', { id: '1', action: 'recite' });
   await tick();
   await pc.click('btn-next-q');
@@ -821,17 +821,19 @@ test('unfinished recite and exam modes save checkpoints and restore on continue'
   assert.match(pc.$('q-no-badge').textContent, /第 2 题/);
   await pc.click('btn-exit-study');
   await tick();
-  await pc.click('paper-grid', { id: '1', action: 'recite' });
-  await tick();
-  assert.equal(pc.$('modal-resume-mode').hidden, false);
-  assert.match(pc.$('resume-modal-title').textContent, /背题模式/);
-  await pc.click('btn-resume-continue');
-  await tick();
-  assert.match(pc.$('q-no-badge').textContent, /第 2 题/);
+  await pc.runTimers();
+  assert.ok(cloud.rows.get('probe').payload.checkpoints['recite:paper:1']);
 
-  // Exam mode: start exam, pick option A on Q1, exit, reopen -> prompts -> continue restores draft.
-  await pc.click('btn-exit-study');
+  const phone = await device(cloud, { bankData: twoQBank });
+  await phone.click('paper-grid', { id: '1', action: 'recite' });
   await tick();
+  assert.equal(phone.$('modal-resume-mode').hidden, false);
+  assert.match(phone.$('resume-modal-title').textContent, /背题模式/);
+  await phone.click('btn-resume-continue');
+  await tick();
+  assert.match(phone.$('q-no-badge').textContent, /第 2 题/);
+
+  // Exam mode on PC: start exam, pick option A on Q1, exit, sync -> phone resumes exam draft.
   await pc.click('paper-grid', { id: '1', action: 'exam', count: '2', title: '双题综合卷' });
   pc.$('exam-duration-min').value = '10';
   await pc.click('btn-confirm-start-exam');
@@ -841,12 +843,21 @@ test('unfinished recite and exam modes save checkpoints and restore on continue'
   assert.match(pc.$('options-list').innerHTML, /is-selected/);
   await pc.click('btn-exit-study');
   await tick();
-  await pc.click('paper-grid', { id: '1', action: 'exam', count: '2', title: '双题综合卷' });
+  await pc.runTimers();
+  assert.ok(cloud.rows.get('probe').payload.checkpoints['exam:paper:1']);
+
+  const phone2 = await device(cloud, { bankData: twoQBank });
+  await phone2.click('paper-grid', { id: '1', action: 'exam', count: '2', title: '双题综合卷' });
   await tick();
-  assert.equal(pc.$('modal-resume-mode').hidden, false);
-  assert.match(pc.$('resume-modal-title').textContent, /模拟考试/);
-  assert.match(pc.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
-  await pc.click('btn-resume-continue');
+  assert.equal(phone2.$('modal-resume-mode').hidden, false);
+  assert.match(phone2.$('resume-modal-title').textContent, /模拟考试/);
+  assert.match(phone2.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
+  await phone2.click('btn-resume-continue');
   await tick();
-  assert.match(pc.$('options-list').innerHTML, /is-selected/);
+  assert.match(phone2.$('options-list').innerHTML, /is-selected/);
+
+  // Reset clears checkpoints in cloud too.
+  await pc.reset();
+  assertEmpty(cloud.rows.get('probe').payload);
+  assert.deepEqual(cloud.rows.get('probe').payload.checkpoints, {});
 });
