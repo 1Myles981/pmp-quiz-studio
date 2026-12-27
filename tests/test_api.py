@@ -434,3 +434,25 @@ def test_notes_and_free_notes_lifecycle(client, paper):
     assert client.delete("/api/free-notes/1").json["ok"] is True
     assert client.delete("/api/free-notes/1").status_code == 404
     assert client.get("/api/notes").json["free_notes"] == []
+
+
+def test_wrongbook_wrong_count_accumulation_and_sorting(client, paper):
+    # Answer Q1 wrongly 3 times across repeated practice/wrongbook sessions, Q2 wrongly 1 time.
+    for mode in ("practice", "wrongbook", "practice"):
+        res = client.post("/api/practice/submit", json={"question_id": 1, "selected": ["D"], "mode": mode}).json
+    assert res["stats"]["wrong_count"] == 3
+    res2 = client.post("/api/practice/submit", json={"question_id": 2, "selected": ["A"], "mode": "practice"}).json
+    assert res2["stats"]["wrong_count"] == 1
+
+    # Default sort is descending by wrong_count (Q1: 3 -> Q2: 1)
+    desc_items = client.get("/api/wrongbook").json["items"]
+    assert [(q["id"], q["stats"]["wrong_count"]) for q in desc_items] == [(1, 3), (2, 1)]
+
+    # Explicit descending and ascending sorts
+    desc2 = client.get("/api/wrongbook?sort=wrong_desc").json["items"]
+    assert [q["id"] for q in desc2] == [1, 2]
+    asc_items = client.get("/api/wrongbook?sort=wrong_asc").json["items"]
+    assert [(q["id"], q["stats"]["wrong_count"]) for q in asc_items] == [(2, 1), (1, 3)]
+
+    # Invalid sort rejected
+    assert client.get("/api/wrongbook?sort=invalid").status_code == 400

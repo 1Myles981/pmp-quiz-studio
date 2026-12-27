@@ -399,11 +399,15 @@ def _paper_filter():
 
 @api.get("/wrongbook")
 def wrongbook():
+    sort = request.args.get("sort", "wrong_desc").strip()
+    if sort not in ("wrong_desc", "wrong_asc"):
+        abort(400, "排序参数无效")
     with db.connection() as conn:
         items = db.wrongbook(
             conn, paper_id=_paper_filter(), query=request.args.get("q", "").strip(),
             starred_only=request.args.get("starred_only", "").lower() in ("1", "true", "yes"),
             include_mastered=request.args.get("include_mastered", "").lower() in ("1", "true", "yes"),
+            sort=sort,
         )
     return {"items": items, "total": len(items)}
 

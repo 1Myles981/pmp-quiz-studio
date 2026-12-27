@@ -74,6 +74,7 @@
 
     // Wrongbook
     wbTab: 'wrong',
+    wbSort: 'wrong_desc', // 'wrong_desc' | 'wrong_asc'
     wbItems: [],
 
     // Notes module
@@ -742,6 +743,7 @@
       const paperId = parsed.searchParams.get('paper_id');
       const starredOnly = ['1', 'true', 'yes'].includes((parsed.searchParams.get('starred_only') || '').toLowerCase());
       const includeMastered = ['1', 'true', 'yes'].includes((parsed.searchParams.get('include_mastered') || '').toLowerCase());
+      const sort = parsed.searchParams.get('sort') || 'wrong_desc';
       const kw = (parsed.searchParams.get('q') || '').trim().toLowerCase();
       const items = (bank.questions || [])
         .map((q) => mergeStaticQuestion(q, store))
@@ -754,6 +756,15 @@
             if (!blob.includes(kw)) return false;
           }
           return true;
+        })
+        .sort((a, b) => {
+          const wa = a.stats?.wrong_count || 0;
+          const wb = b.stats?.wrong_count || 0;
+          if (wa !== wb) return sort === 'wrong_asc' ? wa - wb : wb - wa;
+          const ta = String(a.stats?.last_practiced_at || '');
+          const tb = String(b.stats?.last_practiced_at || '');
+          if (ta !== tb) return tb.localeCompare(ta);
+          return a.id - b.id;
         });
       return { items, total: items.length };
     }
@@ -2145,7 +2156,12 @@
     typeBadge.textContent = isMulti ? `多选（${q.answer?.length || 2}项）` : '单选';
     typeBadge.classList.toggle('is-multi', isMulti);
 
-    $('q-wrong-tag').hidden = !(state.mode !== 'exam' && q.stats?.in_wrongbook);
+    const wrongTag = $('q-wrong-tag');
+    const showWrongTag = state.mode !== 'exam' && (q.stats?.in_wrongbook || q.stats?.wrong_count > 0);
+    wrongTag.hidden = !showWrongTag;
+    if (showWrongTag) {
+      wrongTag.textContent = q.stats?.wrong_count > 0 ? `错 ${q.stats.wrong_count} 次` : '错题';
+    }
     const pageTag = $('q-page-tag');
     if (q.page_no) {
       pageTag.hidden = false;
@@ -2975,12 +2991,22 @@
   }
 
   // ==================== Wrongbook & Starred ====================
+  function updateWrongbookSortBtn() {
+    const btn = $('btn-wb-sort');
+    if (!btn) return;
+    const isAsc = state.wbSort === 'wrong_asc';
+    btn.textContent = isAsc ? '错误次数：顺序 ↑' : '错误次数：倒序 ↓';
+    btn.title = isAsc ? '当前从少到多排序，点击切换为倒序' : '当前从多到少排序，点击切换为顺序';
+  }
+
   async function loadWrongbook() {
+    updateWrongbookSortBtn();
     const params = new URLSearchParams();
     const paperId = $('wb-paper-filter').value;
     const q = $('wb-search-input').value.trim();
     if (paperId) params.set('paper_id', paperId);
     if (q) params.set('q', q);
+    params.set('sort', state.wbSort || 'wrong_desc');
     if (state.wbTab === 'starred') {
       params.set('starred_only', '1');
       params.set('include_mastered', '1');
@@ -3015,7 +3041,7 @@
               <div class="wb-item-meta">
                 <span class="chip">${escapeHtml(paperMap[q.paper_id] || `套卷 #${q.paper_id}`)}</span>
                 <span class="q-no-badge">第 ${q.q_no} 题</span>
-                ${st.in_wrongbook ? `<span class="chip is-danger">错 ${st.wrong_count} 次</span>` : ''}
+                ${st.wrong_count > 0 ? `<span class="chip is-danger">错 ${st.wrong_count} 次</span>` : st.in_wrongbook ? '<span class="chip is-danger">错题本</span>' : ''}
                 ${st.last_selected?.length && st.last_is_correct === false ? `<span class="muted-text">上次错选 ${escapeHtml(st.last_selected.join(''))}</span>` : ''}
                 ${q.is_starred ? '<span class="chip is-warn">已收藏</span>' : ''}
                 ${q.ai_explanation ? '<span class="chip is-primary">含 AI 解析</span>' : ''}
@@ -3860,6 +3886,11 @@
       })
     );
     $('wb-paper-filter').addEventListener('change', loadWrongbook);
+    $('btn-wb-sort').addEventListener('click', () => {
+      state.wbSort = state.wbSort === 'wrong_asc' ? 'wrong_desc' : 'wrong_asc';
+      updateWrongbookSortBtn();
+      loadWrongbook();
+    });
     let searchTimer = null;
     $('wb-search-input').addEventListener('input', () => {
       clearTimeout(searchTimer);
@@ -4011,6 +4042,7 @@
     }
     $('ai-preset-select').value = getDefaultAiPresetKey();
     renderBuildVersion();
+    updateWrongbookSortBtn();
     bindEvents();
     loadHealth();
     if (!IS_STATIC || isStaticAuthenticated()) {

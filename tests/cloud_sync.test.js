@@ -42,7 +42,7 @@ function server() {
 }
 
 // Separate browser globals, clocks and storage. Only the simulated RPC server is shared.
-async function device(cloud, { id = 'probe', url, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config } = {}) {
+async function device(cloud, { id = 'probe', url, bankData = bank, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config } = {}) {
   const elements = new Map();
   const timers = new Map();
   const messages = [];
@@ -134,7 +134,7 @@ async function device(cloud, { id = 'probe', url, storage = id ? new Map([[pinKe
       removeItem: k => storage.delete(k),
     },
     async fetch(url, opts) {
-      if (url === './data/bank.json') return reply(bank);
+      if (url === './data/bank.json') return reply(bankData);
       if (url === './cloud_sync.json') {
         await config?.();
         return reply({ url: 'https://example.test', anon_key: 'public' });
@@ -691,4 +691,52 @@ test('free notes create, edit, sync across devices, delete, and clear on reset',
   await pc.reset();
   assertEmpty(cloud.rows.get('probe').payload);
   assert.deepEqual(cloud.rows.get('probe').payload.free_notes, []);
+});
+
+test('repeated wrong answers accumulate wrong_count and wrongbook sorts desc/asc with toggle', async () => {
+  const cloud = server();
+  const twoQBank = {
+    papers: [{ id: 1, title: '双题测试卷', question_count: 2 }],
+    questions: [
+      { id: 1, paper_id: 1, q_no: 1, stem: 'Q1_MARKER', options: { A: '甲', B: '乙' }, answer: ['A'] },
+      { id: 2, paper_id: 1, q_no: 2, stem: 'Q2_MARKER', options: { A: '甲', B: '乙' }, answer: ['B'] },
+    ],
+  };
+  const pc = await device(cloud, { bankData: twoQBank });
+
+  // Answer Q1 wrongly twice across separate practice sessions, Q2 wrongly once.
+  await pc.practice();
+  await pc.click('options-list', { opt: 'B' });
+  await tick();
+  await pc.click('btn-next-q');
+  await tick();
+  await pc.click('options-list', { opt: 'A' });
+  await tick();
+  await pc.practice();
+  await pc.click('options-list', { opt: 'B' });
+  await tick();
+  assert.equal(pc.read().stats[1].wrong_count, 2);
+  assert.equal(pc.read().stats[2].wrong_count, 1);
+  assert.match(pc.$('q-wrong-tag').textContent, /错 2 次/);
+
+  // Open wrongbook: default sort is descending (Q1: 2 before Q2: 1).
+  await pc.click('stat-wrong-card');
+  await tick();
+  assert.match(pc.$('btn-wb-sort').textContent, /倒序/);
+  let html = pc.$('wb-list').innerHTML;
+  assert.ok(html.indexOf('Q1_MARKER') < html.indexOf('Q2_MARKER'), 'expected Q1 before Q2 in desc order');
+
+  // Toggle to ascending (Q2: 1 before Q1: 2).
+  await pc.click('btn-wb-sort');
+  await tick();
+  assert.match(pc.$('btn-wb-sort').textContent, /顺序/);
+  html = pc.$('wb-list').innerHTML;
+  assert.ok(html.indexOf('Q2_MARKER') < html.indexOf('Q1_MARKER'), 'expected Q2 before Q1 in asc order');
+
+  // Toggle back to descending.
+  await pc.click('btn-wb-sort');
+  await tick();
+  assert.match(pc.$('btn-wb-sort').textContent, /倒序/);
+  html = pc.$('wb-list').innerHTML;
+  assert.ok(html.indexOf('Q1_MARKER') < html.indexOf('Q2_MARKER'), 'expected Q1 before Q2 again in desc order');
 });

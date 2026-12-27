@@ -231,7 +231,7 @@ def update_question(conn, question_id, changes):
     return get_question(conn, question_id)
 
 
-def wrongbook(conn, paper_id=None, starred_only=False, query="", include_mastered=False):
+def wrongbook(conn, paper_id=None, starred_only=False, query="", include_mastered=False, sort="wrong_desc"):
     filters = ["(s.in_wrongbook=1 OR s.wrong_count>0)" if include_mastered else "s.in_wrongbook=1"]
     args = []
     if paper_id is not None:
@@ -242,7 +242,13 @@ def wrongbook(conn, paper_id=None, starred_only=False, query="", include_mastere
     if query:
         filters.append("(q.stem LIKE ? OR q.user_note LIKE ? OR q.options_json LIKE ?)")
         args.extend([f"%{query}%"] * 3)
-    sql = _QUESTIONS + " WHERE " + " AND ".join(filters) + " ORDER BY s.last_practiced_at DESC,q.id"
+    direction = "ASC" if sort == "wrong_asc" else "DESC"
+    sql = (
+        _QUESTIONS
+        + " WHERE "
+        + " AND ".join(filters)
+        + f" ORDER BY coalesce(s.wrong_count, 0) {direction}, s.last_practiced_at DESC, q.id ASC"
+    )
     return [serialize_question(row) for row in conn.execute(sql, args)]
 
 

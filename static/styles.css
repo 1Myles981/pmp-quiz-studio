@@ -1893,6 +1893,7 @@ kbd {
 
 .wb-filters { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 260px; }
 .wb-filters select { width: 200px; flex-shrink: 0; }
+.wb-sort-btn { white-space: nowrap; flex-shrink: 0; }
 .wb-search { flex: 1; }
 .wb-list { display: flex; flex-direction: column; gap: 12px; }
 
@@ -2194,6 +2195,7 @@ kbd {
   .kbd-hints { display: none; }
   .wb-filters { flex-direction: column; align-items: stretch; }
   .wb-filters select { width: 100%; }
+  .wb-filters .wb-sort-btn { width: 100%; justify-content: center; }
   .wb-item { flex-direction: column; }
   .wb-item-actions { flex-direction: row; width: 100%; }
   .report-hero { padding: 22px; justify-content: center; text-align: center; }
