@@ -740,3 +740,113 @@ test('repeated wrong answers accumulate wrong_count and wrongbook sorts desc/asc
   html = pc.$('wb-list').innerHTML;
   assert.ok(html.indexOf('Q1_MARKER') < html.indexOf('Q2_MARKER'), 'expected Q1 before Q2 again in desc order');
 });
+
+test('unfinished practice mode saves checkpoint across reload and prompts continue vs restart', async () => {
+  const cloud = server();
+  const twoQBank = {
+    papers: [{ id: 1, title: '双题进度卷', question_count: 2 }],
+    questions: [
+      { id: 1, paper_id: 1, q_no: 1, stem: 'Q1_STEM', options: { A: '甲', B: '乙' }, answer: ['A'] },
+      { id: 2, paper_id: 1, q_no: 2, stem: 'Q2_STEM', options: { A: '甲', B: '乙' }, answer: ['B'] },
+    ],
+  };
+  const pc = await device(cloud, { bankData: twoQBank });
+
+  // Start practice, answer Q1 only (1/2 unfinished), exit to dashboard.
+  await pc.practice();
+  await pc.click('options-list', { opt: 'A' });
+  await tick();
+  assert.equal(pc.$('verdict-banner').hidden, false);
+  await pc.click('btn-exit-study');
+  await tick();
+
+  // Simulate closing and reopening the browser tab with same storage.
+  const reloaded = await device(cloud, { bankData: twoQBank, storage: pc.storage });
+  await reloaded.practice();
+  assert.equal(reloaded.$('modal-resume-mode').hidden, false);
+  assert.match(reloaded.$('resume-modal-title').textContent, /练习模式/);
+  assert.match(reloaded.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
+
+  // Continue restores Q1 answered result.
+  await reloaded.click('btn-resume-continue');
+  await tick();
+  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
+  assert.equal(reloaded.$('verdict-banner').hidden, false);
+  assert.equal(reloaded.$('q-stem').textContent, 'Q1_STEM');
+
+  // Move to Q2 and answer it (2/2 completed) -> checkpoint auto-clears.
+  await reloaded.click('btn-next-q');
+  await tick();
+  await reloaded.click('options-list', { opt: 'B' });
+  await tick();
+  await reloaded.click('btn-exit-study');
+  await tick();
+  await reloaded.practice();
+  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
+
+  // Create another partial progress then choose Restart.
+  await reloaded.click('btn-exit-study');
+  await tick();
+  // Restart from Q1, answer Q1, exit, reopen, choose Restart -> starts clean at Q1 unanswered.
+  await reloaded.practice();
+  await reloaded.click('options-list', { opt: 'A' });
+  await tick();
+  await reloaded.click('btn-exit-study');
+  await tick();
+  await reloaded.practice();
+  assert.equal(reloaded.$('modal-resume-mode').hidden, false);
+  await reloaded.click('btn-resume-restart');
+  await tick();
+  assert.equal(reloaded.$('modal-resume-mode').hidden, true);
+  assert.equal(reloaded.$('q-stem').textContent, 'Q1_STEM');
+  assert.equal(reloaded.$('verdict-banner').hidden, true);
+});
+
+test('unfinished recite and exam modes save checkpoints and restore on continue', async () => {
+  const cloud = server();
+  const twoQBank = {
+    papers: [{ id: 1, title: '双题综合卷', question_count: 2 }],
+    questions: [
+      { id: 1, paper_id: 1, q_no: 1, stem: 'Q1_STEM', options: { A: '甲', B: '乙' }, answer: ['A'] },
+      { id: 2, paper_id: 1, q_no: 2, stem: 'Q2_STEM', options: { A: '甲', B: '乙' }, answer: ['B'] },
+    ],
+  };
+  const pc = await device(cloud, { bankData: twoQBank });
+
+  // Recite mode: move to Q2, exit, reopen -> prompts -> continue restores Q2.
+  await pc.click('paper-grid', { id: '1', action: 'recite' });
+  await tick();
+  await pc.click('btn-next-q');
+  await tick();
+  assert.match(pc.$('q-no-badge').textContent, /第 2 题/);
+  await pc.click('btn-exit-study');
+  await tick();
+  await pc.click('paper-grid', { id: '1', action: 'recite' });
+  await tick();
+  assert.equal(pc.$('modal-resume-mode').hidden, false);
+  assert.match(pc.$('resume-modal-title').textContent, /背题模式/);
+  await pc.click('btn-resume-continue');
+  await tick();
+  assert.match(pc.$('q-no-badge').textContent, /第 2 题/);
+
+  // Exam mode: start exam, pick option A on Q1, exit, reopen -> prompts -> continue restores draft.
+  await pc.click('btn-exit-study');
+  await tick();
+  await pc.click('paper-grid', { id: '1', action: 'exam', count: '2', title: '双题综合卷' });
+  pc.$('exam-duration-min').value = '10';
+  await pc.click('btn-confirm-start-exam');
+  await tick();
+  await pc.click('options-list', { opt: 'A' });
+  await tick();
+  assert.match(pc.$('options-list').innerHTML, /is-selected/);
+  await pc.click('btn-exit-study');
+  await tick();
+  await pc.click('paper-grid', { id: '1', action: 'exam', count: '2', title: '双题综合卷' });
+  await tick();
+  assert.equal(pc.$('modal-resume-mode').hidden, false);
+  assert.match(pc.$('resume-modal-title').textContent, /模拟考试/);
+  assert.match(pc.$('resume-modal-desc').textContent, /已答 1 \/ 2 题/);
+  await pc.click('btn-resume-continue');
+  await tick();
+  assert.match(pc.$('options-list').innerHTML, /is-selected/);
+});

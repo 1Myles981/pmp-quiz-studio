@@ -12,6 +12,8 @@
   const STATIC_ACTIVE_USER_KEY = 'pmp_active_user_id';
   const STATIC_USER_PREFIX = 'pmp_studio_v1::user::';
   const STATIC_PIN_PREFIX = 'pmp_studio_v1::pin::';
+  const STATIC_SESSION_PREFIX = 'pmp_studio_v1::sessions::';
+  const LOCAL_SESSION_KEY = 'pmp_local_sessions_v1';
   let staticBankPromise = null;
   let cloudConfigPromise = null;
   let cloudPushTimer = null;
@@ -53,6 +55,8 @@
     studyTitle: '',
     studyReturnView: 'dashboard',
     studyModeCustomLabel: '',
+    studyCheckpointKey: null,
+    pendingResume: null,
     studyPaperId: null,
     questions: [],
     currentIndex: 0,
@@ -1157,6 +1161,7 @@
     btn.disabled = true;
     try {
       writeUserStore(store, action);
+      if (reset) clearAllCheckpoints(uid);
       cancelStudyTimers();
       switchView('dashboard');
       const ok = !pin || await syncCurrentUser();
@@ -1297,10 +1302,234 @@
     }
   }
 
+  // ==================== Unfinished Mode Checkpoints ====================
+  function sessionStorageKey(uid = state.userId) {
+    if (IS_STATIC) return uid ? `${STATIC_SESSION_PREFIX}${uid}` : '';
+    return LOCAL_SESSION_KEY;
+  }
+
+  function readCheckpoints(uid = state.userId) {
+    const key = sessionStorageKey(uid);
+    if (!key) return {};
+    try {
+      const raw = JSON.parse(localStorage.getItem(key) || '{}');
+      return raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function writeCheckpoints(map, uid = state.userId) {
+    const key = sessionStorageKey(uid);
+    if (!key) return;
+    try {
+      if (Object.keys(map).length === 0) localStorage.removeItem(key);
+      else localStorage.setItem(key, JSON.stringify(map));
+    } catch {
+      // ignore quota errors for ephemeral session checkpoints
+    }
+  }
+
+  function getCheckpoint(scopeKey) {
+    if (!scopeKey) return null;
+    const map = readCheckpoints();
+    return map[scopeKey] || null;
+  }
+
+  function clearCheckpoint(scopeKey) {
+    if (!scopeKey) return;
+    const map = readCheckpoints();
+    if (scopeKey in map) {
+      delete map[scopeKey];
+      writeCheckpoints(map);
+    }
+  }
+
+  function clearAllCheckpoints(uid = state.userId) {
+    const key = sessionStorageKey(uid);
+    if (key) localStorage.removeItem(key);
+  }
+
+  function clearPaperCheckpoints(paperId) {
+    const map = readCheckpoints();
+    const suffix = `:paper:${paperId}`;
+    let changed = false;
+    Object.keys(map).forEach((k) => {
+      if (k.endsWith(suffix)) {
+        delete map[k];
+        changed = true;
+      }
+    });
+    if (changed) writeCheckpoints(map);
+  }
+
+  function serializeSetMap(obj) {
+    const out = {};
+    Object.entries(obj || {}).forEach(([k, v]) => {
+      if (v instanceof Set && v.size > 0) out[k] = Array.from(v);
+    });
+    return out;
+  }
+
+  function deserializeSetMap(obj, validIdSet) {
+    const out = {};
+    if (!obj || typeof obj !== 'object') return out;
+    Object.entries(obj).forEach(([k, arr]) => {
+      if ((!validIdSet || validIdSet.has(Number(k))) && Array.isArray(arr) && arr.length > 0) {
+        out[k] = new Set(arr);
+      }
+    });
+    return out;
+  }
+
+  function hasAnySetValues(obj) {
+    return Object.values(obj || {}).some((v) => v instanceof Set && v.size > 0);
+  }
+
+  function saveActiveCheckpoint() {
+    if (state.view !== 'study' || !state.studyCheckpointKey || !state.questions.length || state.examReport) return;
+    const key = state.studyCheckpointKey;
+    const total = state.questions.length;
+
+    if (state.mode === 'exam') {
+      if (!state.examSession || state.examSession.status !== 'in_progress' || state.examRemainingSec <= 0) {
+        clearCheckpoint(key);
+        return;
+      }
+      const answeredCount = state.questions.filter((q) => getExamDraftFor(q).length > 0).length;
+      const map = readCheckpoints();
+      map[key] = {
+        key,
+        mode: 'exam',
+        title: state.studyTitle,
+        paperId: state.studyPaperId,
+        questionIds: state.questions.map((q) => q.id),
+        currentIndex: state.currentIndex,
+        totalCount: total,
+        answeredCount,
+        examSessionId: state.examSession.id,
+        examDraft: { ...state.examDraft },
+        examFlagged: Array.from(state.examFlagged),
+        examRemainingSec: state.examRemainingSec,
+        examElapsedSec: state.examElapsedSec,
+        eliminated: serializeSetMap(state.eliminated),
+        updatedAt: new Date().toISOString(),
+      };
+      writeCheckpoints(map);
+      return;
+    }
+
+    if (state.mode === 'recite') {
+      if (total <= 1 || state.currentIndex <= 0) return;
+      const map = readCheckpoints();
+      map[key] = {
+        key,
+        mode: 'recite',
+        title: state.studyTitle,
+        paperId: state.studyPaperId,
+        questionIds: state.questions.map((q) => q.id),
+        currentIndex: state.currentIndex,
+        totalCount: total,
+        answeredCount: state.currentIndex + 1,
+        updatedAt: new Date().toISOString(),
+      };
+      writeCheckpoints(map);
+      return;
+    }
+
+    // practice / wrongbook
+    const answeredCount = Object.keys(state.practiceResults).length;
+    if (answeredCount >= total) {
+      clearCheckpoint(key);
+      return;
+    }
+    const meaningful =
+      answeredCount > 0 ||
+      state.currentIndex > 0 ||
+      hasAnySetValues(state.multiSelections) ||
+      hasAnySetValues(state.eliminated);
+    if (!meaningful) return;
+
+    const map = readCheckpoints();
+    map[key] = {
+      key,
+      mode: state.mode,
+      title: state.studyTitle,
+      paperId: state.studyPaperId,
+      questionIds: state.questions.map((q) => q.id),
+      currentIndex: state.currentIndex,
+      totalCount: total,
+      answeredCount,
+      practiceResults: { ...state.practiceResults },
+      multiSelections: serializeSetMap(state.multiSelections),
+      eliminated: serializeSetMap(state.eliminated),
+      updatedAt: new Date().toISOString(),
+    };
+    writeCheckpoints(map);
+  }
+
+  function applyCheckpointToWorkbench(cp, questions) {
+    const validIds = new Set(questions.map((q) => q.id));
+    if (cp.practiceResults && typeof cp.practiceResults === 'object') {
+      const restored = {};
+      Object.entries(cp.practiceResults).forEach(([k, v]) => {
+        if (validIds.has(Number(k)) && v && typeof v === 'object') restored[k] = v;
+      });
+      state.practiceResults = restored;
+    }
+    state.multiSelections = deserializeSetMap(cp.multiSelections, validIds);
+    state.eliminated = deserializeSetMap(cp.eliminated, validIds);
+
+    let nextIdx = 0;
+    if (Array.isArray(cp.questionIds) && cp.questionIds[cp.currentIndex] !== undefined) {
+      const targetId = cp.questionIds[cp.currentIndex];
+      const found = questions.findIndex((q) => q.id === targetId);
+      if (found >= 0) nextIdx = found;
+      else nextIdx = Math.max(0, Math.min(Number(cp.currentIndex) || 0, questions.length - 1));
+    } else {
+      nextIdx = Math.max(0, Math.min(Number(cp.currentIndex) || 0, questions.length - 1));
+    }
+    state.currentIndex = nextIdx;
+  }
+
+  function formatResumeDesc(cp) {
+    const total = cp.totalCount || (cp.questionIds ? cp.questionIds.length : 0);
+    const curNo = Math.min((Number(cp.currentIndex) || 0) + 1, Math.max(1, total));
+    const savedAt = cp.updatedAt ? String(cp.updatedAt).slice(11, 16) : '';
+    const parts = [];
+    if (cp.mode === 'exam') {
+      parts.push(`已答 ${cp.answeredCount || 0} / ${total} 题`);
+      parts.push(`停留在第 ${curNo} 题`);
+      if (cp.examRemainingSec > 0) parts.push(`剩余 ${formatDuration(cp.examRemainingSec)}`);
+    } else if (cp.mode === 'recite') {
+      parts.push(`上次看到第 ${curNo} / ${total} 题`);
+    } else {
+      parts.push(`已答 ${cp.answeredCount || 0} / ${total} 题`);
+      parts.push(`停留在第 ${curNo} 题`);
+    }
+    if (savedAt) parts.push(`保存于 ${savedAt}`);
+    return parts.join(' · ');
+  }
+
+  function promptResumeOrStart({ key, title, modeLabel, onContinue, onRestart }) {
+    const cp = getCheckpoint(key);
+    if (!cp || !(cp.totalCount > 0)) {
+      onRestart();
+      return;
+    }
+    if ($('resume-modal-title')) $('resume-modal-title').textContent = `发现未完成的${modeLabel}`;
+    if ($('resume-modal-subtitle')) $('resume-modal-subtitle').textContent = cp.title || title;
+    if ($('resume-modal-desc')) $('resume-modal-desc').textContent = formatResumeDesc(cp);
+    state.pendingResume = { key, cp, onContinue, onRestart };
+    openModal('modal-resume-mode');
+  }
+
   // ==================== Navigation ====================
   function switchView(name) {
     if (state.view === 'study' && name !== 'study') {
       flushPendingNoteSave();
+      saveActiveCheckpoint();
+      if (state.mode === 'exam') syncExamDraft();
       stopExamTimer();
       closeSheetDrawer();
     }
@@ -1911,13 +2140,31 @@
   }
 
   // ==================== Study / Exam Workbench ====================
-  async function startPracticePaper(paperId, wrongOnly = false) {
+  async function startPracticePaper(paperId, wrongOnly = false, { skipPrompt = false, resumeCheckpoint = null, freshRestart = false } = {}) {
+    const key = `${wrongOnly ? 'wrong' : 'practice'}:paper:${paperId}`;
+    if (!skipPrompt && !resumeCheckpoint) {
+      const cp = getCheckpoint(key);
+      if (cp) {
+        promptResumeOrStart({
+          key,
+          title: cp.title || '套卷练习',
+          modeLabel: wrongOnly ? '仅刷错题' : '练习模式',
+          onContinue: () => startPracticePaper(paperId, wrongOnly, { skipPrompt: true, resumeCheckpoint: cp }),
+          onRestart: () => {
+            clearCheckpoint(key);
+            startPracticePaper(paperId, wrongOnly, { skipPrompt: true, freshRestart: true });
+          },
+        });
+        return;
+      }
+    }
     try {
       const res = await api(`/api/papers/${paperId}`);
       let list = res.questions || [];
       if (wrongOnly) {
         list = list.filter((q) => q.stats?.in_wrongbook);
         if (!list.length) {
+          clearCheckpoint(key);
           toast('本套卷暂时没有待消灭错题', 'info');
           return;
         }
@@ -1926,6 +2173,7 @@
       state.studyTitle = res.paper.title;
       state.studyReturnView = 'dashboard';
       state.studyModeCustomLabel = '';
+      state.studyCheckpointKey = key;
       state.studyPaperId = res.paper.id;
       state.questions = list;
       state.currentIndex = 0;
@@ -1937,8 +2185,11 @@
       state.examFlagFilter = false;
       $('chk-flagged-only').checked = false;
 
-      // Resume at first unanswered question for convenience in practice mode
-      if (!wrongOnly) {
+      if (resumeCheckpoint) {
+        applyCheckpointToWorkbench(resumeCheckpoint, list);
+        toast('已恢复上次进度', 'info', 1800);
+      } else if (!wrongOnly && !freshRestart) {
+        // Resume at first unanswered question for convenience in practice mode
         const firstNew = list.findIndex((q) => !(q.stats?.total_attempts > 0));
         if (firstNew >= 0) state.currentIndex = firstNew;
       }
@@ -1949,12 +2200,31 @@
     }
   }
 
-  async function startRecitePaper(paperId) {
+  async function startRecitePaper(paperId, { skipPrompt = false, resumeCheckpoint = null } = {}) {
+    const key = `recite:paper:${paperId}`;
+    if (!skipPrompt && !resumeCheckpoint) {
+      const cp = getCheckpoint(key);
+      if (cp) {
+        promptResumeOrStart({
+          key,
+          title: cp.title || '背题模式',
+          modeLabel: '背题模式',
+          onContinue: () => startRecitePaper(paperId, { skipPrompt: true, resumeCheckpoint: cp }),
+          onRestart: () => {
+            clearCheckpoint(key);
+            startRecitePaper(paperId, { skipPrompt: true });
+          },
+        });
+        return;
+      }
+    }
     try {
       const res = await api(`/api/papers/${paperId}`);
       startReciteQuestions(res.questions || [], res.paper.title, {
         returnView: 'dashboard',
         modeLabel: '背题模式 · 显示答案与解析',
+        checkpointKey: key,
+        resumeCheckpoint,
       });
     } catch (e) {
       toast(`打开背题模式失败：${e.message}`, 'error');
@@ -1964,7 +2234,14 @@
   function startReciteQuestions(
     questions,
     title = '背题模式',
-    { startIndex = 0, focusNote = false, returnView = 'dashboard', modeLabel = '背题模式 · 显示答案与解析' } = {}
+    {
+      startIndex = 0,
+      focusNote = false,
+      returnView = 'dashboard',
+      modeLabel = '背题模式 · 显示答案与解析',
+      checkpointKey = null,
+      resumeCheckpoint = null,
+    } = {}
   ) {
     if (!questions.length) {
       toast('没有可查看的题目', 'info');
@@ -1974,6 +2251,7 @@
     state.studyTitle = title;
     state.studyReturnView = returnView;
     state.studyModeCustomLabel = modeLabel;
+    state.studyCheckpointKey = checkpointKey;
     state.studyPaperId = null;
     state.questions = questions.map((q) => ({ ...q }));
     state.currentIndex = Math.max(0, Math.min(startIndex, state.questions.length - 1));
@@ -1984,6 +2262,10 @@
     state.examReport = null;
     state.examFlagFilter = false;
     $('chk-flagged-only').checked = false;
+    if (resumeCheckpoint) {
+      applyCheckpointToWorkbench(resumeCheckpoint, state.questions);
+      toast('已恢复上次背题进度', 'info', 1800);
+    }
     enterWorkbenchUI();
     if (focusNote) {
       setTimeout(() => {
@@ -1993,7 +2275,12 @@
     }
   }
 
-  function startCustomPractice(questions, title = '专项刷题', returnView = 'wrongbook') {
+  function startCustomPractice(
+    questions,
+    title = '专项刷题',
+    returnView = 'wrongbook',
+    { checkpointKey = null, resumeCheckpoint = null } = {}
+  ) {
     if (!questions.length) {
       toast('没有可练习的题目', 'info');
       return;
@@ -2002,6 +2289,7 @@
     state.studyTitle = title;
     state.studyReturnView = returnView;
     state.studyModeCustomLabel = '';
+    state.studyCheckpointKey = checkpointKey;
     state.studyPaperId = null;
     state.questions = questions.map((q) => ({ ...q }));
     state.currentIndex = 0;
@@ -2012,15 +2300,77 @@
     state.examReport = null;
     state.examFlagFilter = false;
     $('chk-flagged-only').checked = false;
+    if (resumeCheckpoint) {
+      applyCheckpointToWorkbench(resumeCheckpoint, state.questions);
+      toast('已恢复上次进度', 'info', 1800);
+    }
     enterWorkbenchUI();
   }
 
-  function openExamConfig(paperId, title, count) {
+  function openExamConfig(paperId, title, count, { skipPrompt = false } = {}) {
+    const key = `exam:paper:${paperId}`;
+    if (!skipPrompt) {
+      const cp = getCheckpoint(key);
+      if (cp) {
+        promptResumeOrStart({
+          key,
+          title: cp.title || title,
+          modeLabel: '模拟考试',
+          onContinue: () => resumeExamCheckpoint(key, paperId, title, count, cp),
+          onRestart: () => {
+            clearCheckpoint(key);
+            openExamConfig(paperId, title, count, { skipPrompt: true });
+          },
+        });
+        return;
+      }
+    }
     state.examConfigPaper = { id: paperId, title, count };
     const suggestedMin = Math.max(10, Math.round(((count || 30) * 77) / 60 / 5) * 5);
     $('exam-config-desc').textContent = `《${title}》共 ${count} 题。模考期间隐藏答案与解析，交卷后统一出分并记录错题。`;
     $('exam-duration-min').value = suggestedMin;
     openModal('modal-exam-config');
+  }
+
+  async function resumeExamCheckpoint(key, paperId, title, count, cp) {
+    try {
+      const res = await api(`/api/exams/${cp.examSessionId}`);
+      if (!res.session || res.session.status !== 'in_progress') {
+        clearCheckpoint(key);
+        toast('上次模考已结束，请重新开始', 'info');
+        openExamConfig(paperId, title, count, { skipPrompt: true });
+        return;
+      }
+      state.mode = 'exam';
+      state.studyTitle = title || res.paper?.title || cp.title || '';
+      state.studyReturnView = 'dashboard';
+      state.studyModeCustomLabel = '';
+      state.studyCheckpointKey = key;
+      state.studyPaperId = paperId;
+      state.questions = res.questions || [];
+      state.examSession = res.session;
+      state.examDraft = { ...(res.session.answers_draft || {}), ...(cp.examDraft || {}) };
+      const mergedFlags = new Set([...(res.session.flagged || []), ...(cp.examFlagged || [])].map((x) => Number(x)));
+      state.examFlagged = mergedFlags;
+      state.examElapsedSec = Number.isFinite(cp.examElapsedSec) ? cp.examElapsedSec : (res.session.elapsed_sec || 0);
+      const fallbackRem = Math.max(1, (res.session.duration_sec || 2400) - state.examElapsedSec);
+      state.examRemainingSec = Math.max(1, Number.isFinite(cp.examRemainingSec) ? cp.examRemainingSec : fallbackRem);
+      state.examReport = null;
+      state.examFlagFilter = false;
+      $('chk-flagged-only').checked = false;
+      applyCheckpointToWorkbench(
+        { questionIds: cp.questionIds, currentIndex: cp.currentIndex, eliminated: cp.eliminated },
+        state.questions
+      );
+      enterWorkbenchUI();
+      startExamTimer();
+      saveActiveCheckpoint();
+      toast('已恢复上次模考进度', 'info', 1800);
+    } catch (e) {
+      clearCheckpoint(key);
+      toast(`未能恢复上次模考（${e.message}），请重新开始`, 'error');
+      openExamConfig(paperId, title, count, { skipPrompt: true });
+    }
   }
 
   async function confirmStartExam() {
@@ -2036,6 +2386,7 @@
       state.studyTitle = state.examConfigPaper.title;
       state.studyReturnView = 'dashboard';
       state.studyModeCustomLabel = '';
+      state.studyCheckpointKey = `exam:paper:${state.examConfigPaper.id}`;
       state.studyPaperId = state.examConfigPaper.id;
       state.questions = res.questions || [];
       state.currentIndex = 0;
@@ -2050,6 +2401,7 @@
       $('chk-flagged-only').checked = false;
 
       enterWorkbenchUI();
+      saveActiveCheckpoint();
       startExamTimer();
     } catch (e) {
       toast(`启动模考失败：${e.message}`, 'error');
@@ -2088,8 +2440,9 @@
         stopExamTimer();
         toast('时间到，正在自动交卷...', 'info');
         submitExam();
-      } else if (state.examElapsedSec % 15 === 0) {
-        syncExamDraft();
+      } else {
+        if (state.examElapsedSec % 5 === 0) saveActiveCheckpoint();
+        if (state.examElapsedSec % 15 === 0) syncExamDraft();
       }
     }, 1000);
   }
@@ -2397,6 +2750,7 @@
       } else {
         setExamDraftFor(q, [letter]);
       }
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
       return;
@@ -2409,6 +2763,7 @@
       const s = state.multiSelections[q.id];
       if (s.has(letter)) s.delete(letter);
       else s.add(letter);
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       return;
     }
@@ -2429,6 +2784,7 @@
       };
       // Update question stats in-place
       Object.assign(q, res.question);
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
     } catch (e) {
@@ -2518,6 +2874,7 @@
       if (state.examFlagged.has(q.id)) state.examFlagged.delete(q.id);
       else state.examFlagged.add(q.id);
       syncExamDraftDebounced();
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
       return;
@@ -2572,6 +2929,7 @@
     flushPendingNoteSave();
     if (state.currentIndex > 0) {
       state.currentIndex -= 1;
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
     }
@@ -2581,11 +2939,16 @@
     flushPendingNoteSave();
     if (state.currentIndex < state.questions.length - 1) {
       state.currentIndex += 1;
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
     } else if (state.mode === 'exam') {
       confirmSubmitExam();
     } else {
+      if (state.mode === 'recite') {
+        clearCheckpoint(state.studyCheckpointKey);
+        state.studyCheckpointKey = null;
+      }
       switchView(state.studyReturnView || 'dashboard');
     }
   }
@@ -2609,6 +2972,8 @@
           elapsed_sec: state.examElapsedSec,
         },
       });
+      clearCheckpoint(state.studyCheckpointKey);
+      state.studyCheckpointKey = null;
       showExamReport(res);
     } catch (e) {
       toast(`交卷失败：${e.message}`, 'error');
@@ -3412,6 +3777,8 @@
       state.freeNotes = [];
       state.activeQNoteDetail = null;
       state.editingFreeNoteId = null;
+      state.studyCheckpointKey = null;
+      state.pendingResume = null;
       if ($('notes-question-list')) $('notes-question-list').innerHTML = '';
       if ($('notes-free-list')) $('notes-free-list').innerHTML = '';
       state.practiceResults = {};
@@ -3529,6 +3896,7 @@
         if (!confirm(`确定删除《${btn.dataset.title}》及其全部做题记录吗？此操作不可撤销。`)) return;
         try {
           await api(`/api/papers/${id}`, { method: 'DELETE' });
+          clearPaperCheckpoints(id);
           toast('套卷已删除', 'success');
           loadDashboard();
         } catch (err) {
@@ -3704,6 +4072,7 @@
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         try { navigator.vibrate(12); } catch {}
       }
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
       toast(nowEliminated ? `已排除选项 ${letter}（长按或右键恢复）` : `已恢复选项 ${letter}`, 'info', 1400);
@@ -3788,6 +4157,7 @@
       if (!btn) return;
       flushPendingNoteSave();
       state.currentIndex = Number(btn.dataset.jumpIdx);
+      saveActiveCheckpoint();
       renderCurrentQuestion();
       renderAnswerSheet();
       closeSheetDrawer();
@@ -3896,9 +4266,37 @@
       clearTimeout(searchTimer);
       searchTimer = setTimeout(loadWrongbook, 260);
     });
+    $('btn-resume-continue').addEventListener('click', () => {
+      const pending = state.pendingResume;
+      state.pendingResume = null;
+      closeModal('modal-resume-mode');
+      pending?.onContinue?.();
+    });
+    $('btn-resume-restart').addEventListener('click', () => {
+      const pending = state.pendingResume;
+      state.pendingResume = null;
+      closeModal('modal-resume-mode');
+      pending?.onRestart?.();
+    });
+
     $('btn-practice-filtered').addEventListener('click', () => {
       const label = state.wbTab === 'wrong' ? '错题本专项练习' : state.wbTab === 'starred' ? '收藏夹专项练习' : '筛选结果练习';
-      startCustomPractice(state.wbItems, label);
+      const key = `wrongbook:${state.wbTab}:${$('wb-paper-filter').value || 'all'}`;
+      const cp = getCheckpoint(key);
+      if (cp) {
+        promptResumeOrStart({
+          key,
+          title: cp.title || label,
+          modeLabel: label,
+          onContinue: () => startCustomPractice(state.wbItems, label, 'wrongbook', { checkpointKey: key, resumeCheckpoint: cp }),
+          onRestart: () => {
+            clearCheckpoint(key);
+            startCustomPractice(state.wbItems, label, 'wrongbook', { checkpointKey: key });
+          },
+        });
+        return;
+      }
+      startCustomPractice(state.wbItems, label, 'wrongbook', { checkpointKey: key });
     });
     $('wb-list').addEventListener('click', async (e) => {
       const noteBtn = e.target.closest('[data-wb-note]');
@@ -4044,6 +4442,16 @@
     renderBuildVersion();
     updateWrongbookSortBtn();
     bindEvents();
+    const persistStudyOnLeave = () => {
+      flushPendingNoteSave();
+      saveActiveCheckpoint();
+      if (state.mode === 'exam') syncExamDraft();
+    };
+    window.addEventListener('pagehide', persistStudyOnLeave);
+    window.addEventListener('beforeunload', persistStudyOnLeave);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') persistStudyOnLeave();
+    });
     loadHealth();
     if (!IS_STATIC || isStaticAuthenticated()) {
       loadDashboard();

@@ -2564,3 +2564,17 @@ kbd {
     gap: 10px;
   }
 }
+
+/* ==================== Resume Unfinished Mode Modal ==================== */
+.resume-summary-card {
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--border);
+}
+
+.resume-summary-card strong {
+  font-size: 15px;
+  color: var(--ink);
+  word-break: break-word;
+}
