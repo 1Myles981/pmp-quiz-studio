@@ -20,7 +20,19 @@ const key = id => 'pmp_studio_v1::user::' + id;
 const pinKey = id => 'pmp_studio_v1::pin::' + id;
 const reply = data => ({ ok: true, json: async () => data });
 
-function server() {
+function reorderJsonb(value) {
+  if (Array.isArray(value)) return value.map(reorderJsonb);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const k of Object.keys(value).sort((a, b) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0))) {
+      out[k] = reorderJsonb(value[k]);
+    }
+    return out;
+  }
+  return value;
+}
+
+function server({ jsonb = false } = {}) {
   const rows = new Map();
   const saves = [];
   return {
@@ -29,7 +41,8 @@ function server() {
       const row = rows.get(id);
       if (row && row.pin !== pin) return reply({ ok: false, error: 'PIN 错误' });
       if (fn === 'sync_load') {
-        const result = reply({ ok: true, exists: !!row, payload: row?.payload, updated_at: row?.updated_at });
+        const stored = row?.payload ? (jsonb ? reorderJsonb(row.payload) : row.payload) : row?.payload;
+        const result = reply({ ok: true, exists: !!row, payload: stored, updated_at: row?.updated_at });
         await this.afterLoad?.();
         return result;
       }
@@ -42,7 +55,7 @@ function server() {
       }
       delete payload.reset_from;
       saves.push(id);
-      rows.set(id, { pin, payload, updated_at: new Date().toISOString() });
+      rows.set(id, { pin, payload: jsonb ? reorderJsonb(payload) : payload, updated_at: new Date().toISOString() });
       return reply({ ok: true });
     },
   };
@@ -1812,4 +1825,128 @@ test('multi-select preserves a guess until submission and a resumed session does
   await tick();
   assert.equal(page.$('btn-q-flag').classList.contains('is-flagged'), false);
   assert.match(page.$('verdict-main').textContent, /蒙对了/);
+});
+
+test('jsonb key reordering during auto-pull does not kick sprint, boss, review or wrongbook back to dashboard', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  const bankData = practiceBank(3);
+  const seed = () => ({
+    stats: {
+      1: { total_attempts: 2, wrong_count: 2, consecutive_correct: 0, in_wrongbook: true, last_practiced_at: '2026-12-27T10:00:00Z' },
+      2: { total_attempts: 1, wrong_count: 1, consecutive_correct: 0, in_wrongbook: true, last_practiced_at: '2026-12-27T09:00:00Z' },
+    },
+    meta: { 1: { user_note: 'keep note' } },
+    growth: { reviews: { 1: { stage: 1, next_review_at: '2026-12-28', blindspot_count: 1 } } },
+  });
+  for (const mode of ['sprint', 'boss', 'review', 'wrongbook']) {
+    const cloud = server({ jsonb: true });
+    cloud.rows.set('probe', { pin: '1234', payload: seed(), updated_at: '2026-12-28T00:00:00Z' });
+    const page = await device(cloud, { bankData, clock });
+    if (mode === 'sprint') {
+      await page.click('btn-start-sprint');
+    } else if (mode === 'boss') {
+      await page.click('btn-start-boss-quick');
+    } else if (mode === 'review') {
+      await page.click('btn-start-due-review');
+    } else {
+      await page.click('stat-wrong-card');
+      await tick();
+      await page.click('btn-practice-filtered');
+    }
+    await tick();
+    assert.ok(page.$('view-study').classList.contains('is-active'), `${mode} should enter study`);
+    await choose(page, 'A');
+    await page.runTimers();
+    assert.equal(page.$('verdict-banner').hidden, false, `${mode} verdict should stay visible`);
+    // Trigger both focus and 30s interval auto-pull with jsonb key reordering
+    await page.window.fire('focus');
+    await tick();
+    assert.ok(page.$('view-study').classList.contains('is-active'), `${mode} must stay in study after focus`);
+    assert.ok(!page.$('view-dashboard').classList.contains('is-active'), `${mode} must not jump to dashboard`);
+    if (page.interval) {
+      await page.interval();
+      await tick();
+      assert.ok(page.$('view-study').classList.contains('is-active'), `${mode} must stay in study after 30s poll`);
+    }
+    assert.equal(page.$('verdict-banner').hidden, false, `${mode} answered result must not be cleared`);
+    assert.equal(page.$('sheet-progress-mini').textContent.startsWith('1/'), true, `${mode} progress must remain`);
+    if (mode === 'sprint') {
+      await page.click('btn-next-q');
+      await choose(page, 'A');
+      await page.click('btn-next-q');
+      await choose(page, 'A');
+      assert.equal(page.$('challenge-report').hidden, false);
+      assert.equal(Number(page.$('challenge-report-correct').textContent), 3);
+    }
+  }
+});
+
+test('non-clearing remote updates preserve active sprint progress and challenge report', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  const bankData = practiceBank(2);
+  const cloud = server({ jsonb: true });
+  const pc = await device(cloud, { bankData, clock });
+  const phone = await device(cloud, { bankData, clock });
+
+  await pc.click('btn-start-sprint');
+  await tick();
+  await choose(pc, 'A');
+  await pc.runTimers();
+  assert.ok(pc.$('view-study').classList.contains('is-active'));
+  assert.equal(pc.$('sheet-progress-mini').textContent, '1/2');
+
+  // Another device adds a free note (non-clearing remote update)
+  await phone.window.fire('focus');
+  await tick();
+  await phone.click('btn-new-free-note');
+  phone.$('free-note-title').value = '其他设备笔记';
+  phone.$('free-note-content').value = '测试并发同步';
+  await phone.click('btn-save-free-note');
+  await tick();
+  await phone.runTimers();
+
+  await pc.window.fire('focus');
+  await tick();
+  assert.ok(pc.$('view-study').classList.contains('is-active'));
+  assert.equal(pc.$('verdict-banner').hidden, false);
+  assert.equal(pc.$('sheet-progress-mini').textContent, '1/2');
+  assert.equal(pc.read().free_notes[0].title, '其他设备笔记');
+
+  // Complete sprint to show challenge report, then receive another remote note update
+  await pc.click('btn-next-q');
+  await choose(pc, 'A');
+  await pc.runTimers();
+  assert.equal(pc.$('challenge-report').hidden, false);
+
+  await phone.click('btn-new-free-note');
+  phone.$('free-note-title').value = '结算页期间笔记';
+  phone.$('free-note-content').value = '不应打断报告';
+  await phone.click('btn-save-free-note');
+  await tick();
+  await phone.runTimers();
+
+  await pc.window.fire('focus');
+  await tick();
+  assert.ok(pc.$('view-study').classList.contains('is-active'));
+  assert.equal(pc.$('challenge-report').hidden, false);
+  assert.equal(pc.$('workbench-grid').hidden, true);
+  assert.equal(pc.read().free_notes[0].title, '结算页期间笔记');
+});
+
+test('remote reset still exits an active sprint back to dashboard', async () => {
+  const cloud = server({ jsonb: true });
+  const bankData = practiceBank(2);
+  const pc = await device(cloud, { bankData });
+  await pc.click('btn-start-sprint');
+  await tick();
+  await choose(pc, 'A');
+  await pc.runTimers();
+  assert.ok(pc.$('view-study').classList.contains('is-active'));
+
+  const other = await device(cloud, { bankData });
+  await other.reset();
+  await pc.window.fire('focus');
+  await tick();
+  assert.ok(pc.$('view-dashboard').classList.contains('is-active'));
+  assert.ok(!pc.$('view-study').classList.contains('is-active'));
 });

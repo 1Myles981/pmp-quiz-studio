@@ -484,6 +484,20 @@
     };
   }
 
+  function canonicalJson(value) {
+    if (Array.isArray(value)) {
+      return `[${value.map((v) => (v === undefined ? 'null' : canonicalJson(v))).join(',')}]`;
+    }
+    if (value && typeof value === 'object') {
+      const entries = Object.keys(value)
+        .sort()
+        .filter((k) => value[k] !== undefined)
+        .map((k) => `${JSON.stringify(k)}:${canonicalJson(value[k])}`);
+      return `{${entries.join(',')}}`;
+    }
+    return JSON.stringify(value);
+  }
+
   function timeNowShort() {
     const d = new Date();
     const pad = (n) => String(n).padStart(2, '0');
@@ -616,6 +630,7 @@
         }
       }
       const switched = uid !== state.userId;
+      const remoteChanged = !upload && canonicalJson(normalizeStorePayload(local)) !== canonicalJson(next);
       if (interactive) setSavedPin(pin, uid);
       const updated = JSON.stringify(next);
       if (updated !== before) localStorage.setItem(key, updated);
@@ -625,7 +640,7 @@
       state.cloudLastAt = timeNowShort();
       state.cloudError = '';
       updateUserPill();
-      if (!switched && !upload && before !== updated) refreshProgressView(next);
+      if (!switched && remoteChanged) refreshProgressView(next);
       if (obsolete) toast('其他设备已清空记录，已丢弃清空前的待上传进度', 'info');
       else if (interactive) toast(hasStoreData(next) ? '进度同步成功' : '已同步，当前记录为空', 'success');
       return true;
@@ -664,17 +679,17 @@
       (state.studyCheckpointKey && !store.checkpoints[state.studyCheckpointKey]) ||
       (state.pendingResume && !store.checkpoints[state.pendingResume.key]);
     if (stale) clearStudyProgress();
-    if (state.view === 'study' && (stale || state.examReport || (state.mode !== 'practice' && state.mode !== 'recite'))) {
+    if (state.view === 'study' && (stale || state.examReport || state.mode === 'exam')) {
       switchView('dashboard', { skipCheckpointSave: true });
       return;
     }
     loadDashboard();
     if (state.view === 'wrongbook') loadWrongbook();
     if (state.view === 'notes') loadNotes();
-    if (state.view !== 'study') return;
+    if (state.view !== 'study' || state.challengeReport) return;
     state.questions = state.questions.map(q => {
       const next = mergeStaticQuestion(q, store);
-      if (!next.stats.total_attempts || q.stats?.last_practiced_at !== next.stats.last_practiced_at) {
+      if (!CHALLENGE_MODES.includes(state.mode) && (!next.stats.total_attempts || q.stats?.last_practiced_at !== next.stats.last_practiced_at)) {
         delete state.practiceResults[q.id];
       }
       return next;
