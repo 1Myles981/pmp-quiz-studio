@@ -49,8 +49,12 @@ function server() {
 }
 
 // Separate browser globals, clocks and storage. Only the simulated RPC server is shared.
-async function device(cloud, { id = 'probe', url, bankData = bank, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(), skew = 0, config, localApi } = {}) {
+async function device(cloud, {
+  id = 'probe', url, bankData = bank, storage = id ? new Map([[pinKey(id), '1234']]) : new Map(),
+  skew = 0, config, localApi, growthApi, clock,
+} = {}) {
   const elements = new Map();
+  let localGrowth = {};
   const timers = new Map();
   const messages = [];
   function element() {
@@ -78,6 +82,8 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
     if (!elements.has(name)) elements.set(name, { ...element(), id: name });
     return elements.get(name);
   }
+  const confetti = [];
+  $('confetti-layer').appendChild = piece => confetti.push(piece);
   const location = new URL(url ?? ('https://example.test/app/' + (id ? '?u=' + encodeURIComponent(id) : '')));
   const window = { ...element(), PMP_STATIC_MODE: !localApi, location, history: { replaceState(_s, _t, next) { if (next) location.href = new URL(next, location.href).href; } }, scrollTo() {} };
   $('folder-tab').dataset = { importTab: 'folder' };
@@ -104,7 +110,7 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
     },
   });
   const page = {
-    $, storage, messages, window, document, click,
+    $, storage, messages, confetti, window, document, click,
     read: (uid = id) => JSON.parse(storage.get(key(uid)) || '{}'),
     async runTimers() {
       for (const [fn, ms] of [...timers]) {
@@ -143,14 +149,21 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
   };
   vm.runInNewContext(source, {
     window, document, URL, URLSearchParams, crypto, TextEncoder, FormData, confirm: () => true,
-    Date: class extends Date { static now() { return Date.now() + skew; } },
+    Date: class extends Date {
+      constructor(...args) { super(...(args.length ? args : [clock?.now ?? Date.now()])); }
+      static now() { return (clock?.now ?? Date.now()) + skew; }
+    },
     setTimeout(fn, ms) { timers.set(fn, ms); return fn; }, clearTimeout(fn) { timers.delete(fn); },
     setInterval(fn, ms) {
       if (ms === 1000) page.examTimer = fn;
+      else if (ms === 250) page.paceTimer = fn;
       else page.interval = fn;
       return fn;
     },
-    clearInterval(fn) { if (page.examTimer === fn) page.examTimer = null; },
+    clearInterval(fn) {
+      if (page.examTimer === fn) page.examTimer = null;
+      if (page.paceTimer === fn) page.paceTimer = null;
+    },
     localStorage: {
       getItem: k => storage.get(k) ?? null,
       setItem: (k, v) => storage.set(k, v),
@@ -158,6 +171,11 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
     },
     async fetch(url, opts) {
       if (localApi) {
+        if (url === '/api/growth') {
+          if (growthApi) return growthApi(opts);
+          if (opts.method === 'PUT') localGrowth = JSON.parse(opts.body).growth;
+          return reply({ growth: localGrowth });
+        }
         if (url === '/api/health' || url === '/api/exams') return reply({});
         if (url === '/api/papers') return reply({ papers: bankData.papers });
         if (url === '/api/papers/1') return reply({ paper: bankData.papers[0], questions: structuredClone(bankData.questions) });
@@ -178,6 +196,12 @@ async function device(cloud, { id = 'probe', url, bankData = bank, storage = id 
 }
 
 function assertEmpty(data) {
+  if (data.growth) {
+    assert.deepEqual(data.growth, {
+      daily_log: {}, best_combo: 0, boss_clears: 0, sprints: [], reviews: {},
+      goals: { daily_questions: 20, daily_cleared: 5 }, celebrated_day: '',
+    });
+  }
   assert.deepEqual(data.stats, {});
   assert.deepEqual(data.meta, {});
   assert.deepEqual(data.exams, []);
@@ -1346,4 +1370,446 @@ test('hides star and wrong count before answering and resets doubt flag after se
   await page.startExam();
   assert.equal(page.$('btn-q-star').hidden, true);
   assert.equal(page.$('q-wrong-tag').hidden, true);
+});
+
+function practiceBank(count) {
+  return {
+    papers: [{ ...bank.papers[0], question_count: count }],
+    questions: Array.from({ length: count }, (_, i) => ({
+      ...bank.questions[0], id: i + 1, q_no: i + 1, stem: `单选题 ${i + 1}`,
+    })),
+  };
+}
+
+function seededCloud(payload) {
+  const cloud = server();
+  cloud.rows.set('probe', { pin: '1234', payload });
+  return cloud;
+}
+
+async function choose(page, opt = 'A') {
+  await page.click('options-list', { opt });
+  await tick();
+}
+
+async function changeSetting(page, id, value) {
+  page.$(id).value = value;
+  await page.$(id).fire('change', { target: page.$(id) });
+  await tick();
+}
+
+test('combo resets on a miss and best combo survives reload and cloud pull', async () => {
+  const cloud = server();
+  const bankData = practiceBank(4);
+  const pc = await device(cloud, { bankData });
+  await pc.practice();
+  for (let i = 1; i <= 3; i++) {
+    await choose(pc);
+    assert.equal(pc.$('combo-pill').hidden, i < 2);
+    assert.equal(pc.$('combo-pill').textContent, `${i} 连击`);
+    await pc.click('btn-next-q');
+  }
+  await choose(pc, 'B');
+  assert.equal(pc.$('combo-pill').hidden, true);
+  assert.equal(pc.read().growth.best_combo, 3);
+  assert.equal(cloud.saves.length, 1);
+  await pc.runTimers();
+  assert.equal(cloud.saves.length, 2);
+  for (const storage of [pc.storage, undefined]) {
+    const next = await device(cloud, { bankData, storage });
+    assert.equal(next.read().growth.best_combo, 3);
+    assert.equal(Number(next.$('growth-best-combo').textContent), 3);
+  }
+});
+
+test('daily rings, streak across yesterday and settings persist without syncing device preferences', async () => {
+  const clock = { now: new Date(2026, 11, 28, 0, 5).getTime() };
+  const cloud = seededCloud({ growth: { daily_log: {
+    '2026-12-24': { answered: 4 }, '2026-12-26': { answered: 5 }, '2026-12-27': { answered: 20 },
+  } } });
+  const page = await device(cloud, { bankData: practiceBank(2), clock });
+  assert.equal(page.$('growth-streak').textContent, '2 天');
+  await page.click('btn-settings');
+  assert.equal(page.$('setting-daily-goal').value, '20');
+  assert.equal(page.$('setting-sound-haptics').checked, true);
+  await changeSetting(page, 'setting-daily-goal', '30');
+  await changeSetting(page, 'setting-pace-sec', '75');
+  page.$('setting-sound-haptics').checked = false;
+  await page.$('setting-sound-haptics').fire('change');
+  assert.equal(page.storage.get('pmp_sound_haptics'), '0');
+  assert.equal(page.storage.get('pmp_pace_sec'), '75');
+  await page.practice();
+  await choose(page);
+  await page.click('btn-next-q');
+  await choose(page, 'B');
+  await page.click('btn-exit-study');
+  await page.runTimers();
+  const payload = cloud.rows.get('probe').payload;
+  assert.deepEqual(payload.growth.daily_log['2026-12-28'], { answered: 2, correct: 1, wrong_cleared: 0 });
+  assert.equal(payload.growth.goals.daily_questions, 30);
+  assert.doesNotMatch(JSON.stringify(payload), /pmp_pace_sec|pmp_sound_haptics/);
+  const phone = await device(cloud, { clock });
+  assert.equal(phone.$('growth-streak').textContent, '3 天');
+  assert.equal(phone.$('ring-answered-text').textContent, '2/30');
+  assert.equal((phone.$('growth-heatmap').innerHTML.match(/heatmap-cell/g) || []).length, 30);
+  assert.match(phone.$('growth-heatmap').innerHTML, /lvl-4" title="2026-12-27: 20 题/);
+  await phone.click('btn-settings');
+  assert.equal(phone.$('setting-daily-goal').value, '30');
+  assert.equal(phone.$('setting-pace-sec').value, '0');
+  assert.equal(phone.$('setting-sound-haptics').checked, true);
+});
+
+test('readiness thresholds, career ranks, all six milestones and session trend use the full history', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  for (const [total, correct, band, rank] of [
+    [9, 9, '样本积累中', '项目新人'], [10, 5, 'NI · 需加强', '项目新人'],
+    [100, 55, 'BT · 接近目标', '项目协调员'], [100, 60, 'BT · 接近目标', '敏捷实践者'],
+    [250, 175, 'T · 达到目标', '高级项目经理'], [500, 415, 'AT · 高于目标', '项目集总监'],
+    [800, 680, 'AT · 高于目标', '3A 准持证人'],
+  ]) {
+    const cloud = seededCloud({
+      stats: { 1: { total_attempts: total, correct_count: correct } },
+      exams: Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1, correct_count: i === 11 ? 8 : 5, total_questions: 10, status: 'submitted',
+        submitted_at: `2026-12-${27 - i}T10:00:00Z`,
+      })),
+      growth: {
+        best_combo: 10, boss_clears: 1,
+        sprints: [{ mode: 'sprint', accuracy: 90, finished_at: '2026-12-28T01:00:00Z' }],
+        daily_log: Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`2026-12-${22 + i}`, { answered: 1 }])),
+      },
+    });
+    const page = await device(cloud, { clock });
+    assert.equal(page.$('growth-pmp-band').textContent, band);
+    assert.equal(page.$('growth-rank').textContent, rank);
+    const badges = page.$('growth-badges').innerHTML;
+    assert.equal((badges.match(/is-unlocked/g) || []).length, total < 10 ? 5 : 6);
+    assert.equal((badges.match(/badge-chip/g) || []).length, 6);
+    const chart = page.$('growth-trend-chart').innerHTML;
+    assert.equal((chart.match(/<circle/g) || []).length, 10);
+    assert.match(chart, /90%<\/title><\/circle>\s*<\/svg>/);
+  }
+});
+
+test('wrong resets the schedule, correct answers advance +1, +3, +7 days and graduate through due review', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  const cloud = seededCloud({ growth: { reviews: {
+    1: { stage: 3, next_review_at: '2026-12-29' },
+    99: { stage: 1, next_review_at: '2026-12-25' },
+  } } });
+  const page = await device(cloud, { clock });
+  assert.equal(page.$('btn-start-due-review').hidden, true);
+  await page.practice();
+  await choose(page, 'B');
+  const entry = () => page.read().growth.reviews[1];
+  assert.deepEqual(entry(), { stage: 0, next_review_at: '', blindspot_count: 1 });
+  await page.click('btn-exit-study');
+  await tick();
+  await page.practice();
+  await choose(page);
+  assert.deepEqual(entry(), { stage: 1, next_review_at: '2026-12-29', blindspot_count: 1 });
+  await page.click('btn-exit-study');
+  await tick();
+  for (const [day, stage, next] of [
+    ['2026-12-29', 2, '2027-01-01'], ['2027-01-01', 3, '2027-01-08'], ['2027-01-08', 4, ''],
+  ]) {
+    assert.equal(page.$('btn-start-due-review').hidden, true);
+    clock.now = new Date(day + 'T12:00:00').getTime();
+    await page.click('btn-refresh-dashboard');
+    await tick();
+    assert.equal(page.$('btn-start-due-review').hidden, false);
+    assert.equal(Number(page.$('due-review-count').textContent), 1);
+    await page.click('btn-start-due-review');
+    assert.match(page.$('study-mode-label').textContent, /间隔复习/);
+    assert.equal(page.$('q-wrong-tag').hidden, true);
+    assert.equal(page.$('btn-q-star').hidden, true);
+    await choose(page);
+    assert.deepEqual(entry(), { stage, next_review_at: next, blindspot_count: 1 });
+    assert.equal(page.read().growth.daily_log[day].wrong_cleared, 1);
+    assert.equal(page.read().growth.sprints.at(-1).mode, 'review');
+    assert.equal(page.$('challenge-report').hidden, false);
+    await page.click('btn-challenge-back');
+    await tick();
+  }
+  assert.equal(page.$('btn-start-due-review').hidden, true);
+});
+
+test('confidence resets per question, marks lucky answers and only counts confident misses as blindspots', async () => {
+  const page = await device(server(), { bankData: practiceBank(3) });
+  await page.practice();
+  await page.click('btn-q-guess');
+  await page.click('btn-q-flag');
+  assert.equal(page.$('btn-q-guess').classList.contains('is-active'), true);
+  await choose(page);
+  assert.match(page.$('verdict-main').textContent, /蒙对了！建议加入错题本巩固/);
+  assert.equal(page.$('btn-q-wrongbook').classList.contains('is-emphasis'), true);
+  assert.equal(page.$('btn-q-guess').hidden, true);
+  await page.click('btn-q-wrongbook');
+  assert.equal(page.read().stats[1].in_wrongbook, true);
+  await page.click('btn-next-q');
+  assert.equal(page.$('btn-q-guess').classList.contains('is-active'), false);
+  assert.equal(page.$('btn-q-wrongbook').classList.contains('is-emphasis'), false);
+  assert.equal(page.$('btn-q-star').hidden, true);
+  assert.equal(page.$('q-wrong-tag').hidden, true);
+  await choose(page, 'B');
+  assert.match(page.$('verdict-main').textContent, /思维盲区/);
+  assert.equal(page.read().growth.reviews[2].blindspot_count, 1);
+  await page.click('btn-next-q');
+  await page.click('btn-q-guess');
+  await choose(page, 'B');
+  assert.doesNotMatch(page.$('verdict-main').textContent, /思维盲区/);
+  assert.equal(page.read().growth.reviews[3].blindspot_count, 0);
+});
+
+test('sprint picks due, active mistakes then least practiced across papers, caps at ten and celebrates once', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  const bankData = practiceBank(13);
+  bankData.papers[0].question_count = 8;
+  bankData.papers.push({ id: 2, title: '第二套', question_count: 5 });
+  for (const q of bankData.questions.slice(8)) q.paper_id = 2;
+  const cloud = seededCloud({
+    stats: {
+      1: { total_attempts: 9 }, 2: { total_attempts: 3, in_wrongbook: true, wrong_count: 2 },
+      9: { total_attempts: 5, in_wrongbook: true, wrong_count: 5 },
+      12: { total_attempts: 6, in_wrongbook: true, wrong_count: 1 },
+    },
+    growth: {
+      goals: { daily_questions: 10 },
+      reviews: { 12: { stage: 1, next_review_at: '2026-12-28' } },
+      sprints: Array.from({ length: 30 }, (_, i) => ({ id: i + 1, mode: 'sprint' })),
+    },
+  });
+  const page = await device(cloud, { bankData, clock });
+  await page.click('btn-start-sprint');
+  assert.match(page.$('study-mode-label').textContent, /速刷/);
+  const expected = [12, 9, 2, 3, 4, 5, 6, 7, 8, 10];
+  for (const [i, id] of expected.entries()) {
+    assert.equal(page.$('q-stem').textContent, `单选题 ${id}`);
+    assert.equal(page.$('btn-q-star').hidden, true);
+    assert.equal(page.$('q-wrong-tag').hidden, true);
+    clock.now += 5000;
+    await choose(page, i === 2 ? 'B' : 'A');
+    assert.deepEqual(page.read().checkpoints, {});
+    if (i < 9) await page.click('btn-next-q');
+  }
+  const growth = page.read().growth;
+  assert.equal(growth.sprints.length, 30);
+  assert.equal(growth.sprints[0].id, 2);
+  assert.deepEqual(growth.sprints.at(-1), {
+    id: 31, mode: 'sprint', total: 10, correct: 9, accuracy: 90, elapsed_sec: 50,
+    max_combo: 7, finished_at: new Date(clock.now).toISOString(),
+  });
+  assert.equal(growth.celebrated_day, '2026-12-28');
+  assert.equal(page.$('challenge-report').hidden, false);
+  assert.equal(page.$('workbench-grid').hidden, true);
+  assert.equal(page.$('challenge-report-accuracy').textContent, '90%');
+  assert.match(page.$('challenge-report-band').textContent, /^AT/);
+  assert.equal((page.$('challenge-report-items').innerHTML.match(/class="report-item"/g) || []).length, 10);
+  await page.click('btn-challenge-retry');
+  await choose(page);
+  assert.equal(page.messages.filter(m => m === '今日备考圆环已闭合！继续保持').length, 1);
+  await page.click('btn-exit-study');
+  assert.deepEqual(page.read().checkpoints, {});
+});
+
+test('boss starts in wrong-count order, stops on the third miss, and retry increments clears exactly once', async () => {
+  const cloud = seededCloud({ stats: Object.fromEntries([1, 2, 3, 4].map(i => [
+    i, { total_attempts: i, wrong_count: i, in_wrongbook: true },
+  ])) });
+  const page = await device(cloud, { bankData: practiceBank(4) });
+  await page.click('stat-wrong-card');
+  await tick();
+  await page.click('btn-wb-boss');
+  assert.equal(page.$('q-stem').textContent, '单选题 4');
+  assert.equal(page.$('boss-hearts').hidden, false);
+  assert.equal(page.$('boss-hearts').textContent, '❤️❤️❤️');
+  for (let i = 1; i <= 3; i++) {
+    assert.equal(page.$('q-wrong-tag').hidden, true);
+    assert.equal(page.$('btn-q-star').hidden, true);
+    await choose(page, 'B');
+    assert.equal(page.$('boss-hearts').textContent, '❤️'.repeat(3 - i) + '🤍'.repeat(i));
+    if (i < 3) await page.click('btn-next-q');
+  }
+  assert.equal(page.$('challenge-report').hidden, false);
+  assert.match(page.$('challenge-report-title').textContent, /生命值耗尽/);
+  assert.match(page.$('challenge-report-subtitle').textContent, /3 \/ 4/);
+  assert.equal(page.read().growth.boss_clears, 0);
+  await page.document.fire('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(page.$('q-stem').textContent, '单选题 2');
+  await page.click('btn-challenge-retry');
+  assert.equal(page.$('challenge-report').hidden, true);
+  assert.equal(page.$('boss-hearts').textContent, '❤️❤️❤️');
+  for (let i = 0; i < 4; i++) {
+    await choose(page);
+    if (i < 3) await page.click('btn-next-q');
+  }
+  assert.equal(page.$('challenge-report').hidden, false);
+  assert.match(page.$('challenge-report-title').textContent, /清剿成功/);
+  assert.equal(page.read().growth.boss_clears, 1);
+  assert.deepEqual(page.read().checkpoints, {});
+  await page.click('btn-challenge-back');
+  await tick();
+  assert.equal(page.$('boss-hearts').hidden, true);
+  assert.match(page.$('growth-badges').innerHTML, /is-unlocked" data-badge="boss1"/);
+});
+
+test('250ms pace clock resets combo without submitting, survives rerenders and stops on navigation', async () => {
+  const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+  const page = await device(server(), { bankData: practiceBank(5), clock });
+  await page.practice();
+  assert.equal(page.$('pace-bar-wrap').hidden, true);
+  await page.click('btn-settings');
+  await changeSetting(page, 'setting-pace-sec', '60');
+  assert.equal(typeof page.paceTimer, 'function');
+  assert.ok(!page.examTimer);
+  for (let i = 0; i < 2; i++) {
+    await choose(page);
+    assert.equal(page.paceTimer, null);
+    await page.click('btn-next-q');
+  }
+  assert.equal(page.$('combo-pill').hidden, false);
+  const timer = page.paceTimer;
+  clock.now += 51000;
+  timer();
+  assert.equal(page.$('pace-bar-fill').classList.contains('is-warn'), true);
+  await page.click('btn-q-flag');
+  assert.equal(page.paceTimer, timer);
+  clock.now += 9000;
+  timer();
+  assert.equal(page.$('pace-text').textContent, '已超时');
+  assert.equal(page.$('pace-bar-fill').classList.contains('is-overtime'), true);
+  assert.equal(page.$('combo-pill').hidden, true);
+  assert.equal(page.read().stats[3], undefined);
+  await choose(page);
+  assert.equal(page.read().stats[3].correct_count, 1);
+  assert.equal(page.read().checkpoints['practice:paper:1'].practiceResults[3].overtime, true);
+  assert.equal(page.$('pace-bar-wrap').hidden, true);
+  await page.click('btn-next-q');
+  await choose(page);
+  assert.equal(page.$('combo-pill').hidden, true);
+  await page.click('btn-next-q');
+  assert.equal(typeof page.paceTimer, 'function');
+  await page.click('btn-exit-study');
+  assert.equal(page.paceTimer, null);
+  assert.equal(page.$('pace-bar-wrap').hidden, true);
+  await page.startExam();
+  assert.ok(page.examTimer && !page.paceTimer);
+  assert.equal(page.$('btn-q-guess').hidden, true);
+});
+
+test('a boss victory that closes the daily ring celebrates once and respects reduced motion', async () => {
+  for (const reduce of [false, true]) {
+    const clock = { now: new Date(2026, 11, 28, 12).getTime() };
+    const cloud = seededCloud({
+      stats: { 1: { total_attempts: 1, in_wrongbook: true, wrong_count: 1 } },
+      growth: { daily_log: { '2026-12-28': { answered: 19 } } },
+    });
+    const page = await device(cloud, { clock });
+    page.window.matchMedia = () => ({ matches: reduce });
+    await page.click('btn-start-boss-quick');
+    await choose(page);
+    assert.equal(page.read().growth.boss_clears, 1);
+    assert.equal(page.read().growth.celebrated_day, '2026-12-28');
+    assert.equal(page.confetti.length, reduce ? 0 : 32);
+    assert.equal(page.messages.filter(m => m === '今日备考圆环已闭合！继续保持').length, 1);
+  }
+});
+
+test('reset removes all growth including goals from this device, cloud and other devices', async () => {
+  const cloud = seededCloud({ growth: {
+    best_combo: 10, boss_clears: 3, daily_log: { '2026-12-27': { answered: 10 } },
+    reviews: { 1: { stage: 1, next_review_at: '2026-12-28' } },
+    sprints: [{ mode: 'sprint', total: 10 }], goals: { daily_questions: 50 }, celebrated_day: '2026-12-27',
+  } });
+  const pc = await device(cloud);
+  const phone = await device(cloud);
+  assert.equal(phone.read().growth.best_combo, 10);
+  await phone.reset();
+  await pc.window.fire('focus');
+  await tick();
+  for (const data of [phone.read(), cloud.rows.get('probe').payload, pc.read()]) {
+    assert.ok(data.growth);
+    assertEmpty(data);
+  }
+  assert.equal(pc.$('ring-answered-text').textContent, '0/20');
+  assert.equal(phone.$('btn-start-due-review').hidden, true);
+  await phone.click('btn-cloud-disconnect');
+  assert.equal(phone.$('growth-hub').hidden, true);
+});
+
+test('growth-only imports normalize malformed fields, dates, modes, and preserve the latest 30 sessions', async () => {
+  const page = await device(server());
+  await page.click('btn-user-profile');
+  page.$('import-sync-textarea').value = JSON.stringify({ growth: {
+    daily_log: { '2026-02-29': {}, '2024-02-29': { answered: 3, correct: -4 }, x: {} },
+    best_combo: -1, boss_clears: true, celebrated_day: '2026-13-01',
+    reviews: { 12: { stage: 8, next_review_at: 'bad', blindspot_count: -1 }, bad: {}, 4: false },
+    sprints: [...Array.from({ length: 31 }, (_, i) => ({ mode: 'boss', id: i + 1 })), null, { mode: 'bad' }],
+    goals: { daily_questions: 40, daily_cleared: 200 },
+  } });
+  await page.click('btn-import-sync-code');
+  await tick();
+  const growth = page.read().growth;
+  assert.deepEqual(growth.daily_log, { '2024-02-29': { answered: 3, correct: 0, wrong_cleared: 0 } });
+  assert.equal(growth.best_combo, 0);
+  assert.equal(growth.boss_clears, 0);
+  assert.equal(growth.celebrated_day, '');
+  assert.deepEqual(growth.reviews, { 12: { stage: 4, next_review_at: '', blindspot_count: 0 } });
+  assert.deepEqual(growth.goals, { daily_questions: 20, daily_cleared: 5 });
+  assert.equal(growth.sprints.length, 30);
+  assert.equal(growth.sprints[0].id, 2);
+});
+
+test('local grading and verdict survive unavailable or malformed growth responses', async () => {
+  for (const malformed of [true, false]) {
+    const calls = [];
+    const page = await device(null, {
+      growthApi(opts) {
+        calls.push(opts.method || 'GET');
+        if (malformed && !opts.method) return reply(null);
+        throw Error('growth offline');
+      },
+      localApi: () => reply({ is_correct: true, selected: ['A'], correct_answer: ['A'], question: {} }),
+    });
+    assert.equal(page.$('ring-answered-text').textContent, '0/20');
+    await page.practice();
+    await choose(page);
+    assert.match(page.$('verdict-main').textContent, /回答正确/);
+    assert.deepEqual(calls, ['GET', 'PUT']);
+    assert.deepEqual(page.messages, []);
+  }
+});
+
+test('late local grading after leaving a sprint records the answer without reopening or completing the challenge', async () => {
+  const gate = Promise.withResolvers();
+  const page = await device(null, { localApi: () => gate.promise });
+  await page.click('btn-start-sprint');
+  await page.click('options-list', { opt: 'A' });
+  await page.click('btn-exit-study');
+  await tick();
+  gate.resolve(reply({ is_correct: true, selected: ['A'], correct_answer: ['A'], question: {} }));
+  await tick();
+  assert.equal(page.$('ring-answered-text').textContent, '1/20');
+  assert.equal(page.$('challenge-report').hidden, true);
+  assert.equal(page.$('pace-bar-wrap').hidden, true);
+  assert.doesNotMatch(page.$('growth-trend-chart').innerHTML, /<polyline/);
+});
+
+test('multi-select preserves a guess until submission and a resumed session does not restore doubt flags', async () => {
+  const page = await device(server(), { bankData: studyBank });
+  await page.practice();
+  await page.click('btn-q-guess');
+  await page.click('btn-q-flag');
+  await choose(page);
+  await choose(page, 'B');
+  assert.equal(page.$('btn-q-guess').classList.contains('is-active'), true);
+  await page.click('btn-multi-submit');
+  await tick();
+  assert.match(page.$('verdict-main').textContent, /蒙对了/);
+  await page.click('btn-exit-study');
+  await page.practice();
+  await page.click('btn-resume-continue');
+  await tick();
+  assert.equal(page.$('btn-q-flag').classList.contains('is-flagged'), false);
+  assert.match(page.$('verdict-main').textContent, /蒙对了/);
 });

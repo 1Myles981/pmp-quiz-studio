@@ -27,6 +27,8 @@
   let usernameCheckState = { uid: '', status: 'idle' };
 
   const LETTERS = ['A', 'B', 'C', 'D', 'E', 'F'];
+  const CHALLENGE_MODES = ['sprint', 'boss', 'review'];
+  const PRACTICE_MODES = ['practice', 'wrongbook', ...CHALLENGE_MODES];
   const AI_PRESETS = {
     'flash-fast': { model: 'deepseek-flash', thinking: false, reasoning_effort: 'none', label: 'Flash 极速' },
     'flash-think': { model: 'deepseek-flash', thinking: true, reasoning_effort: 'low', label: 'Flash 深度思考' },
@@ -52,7 +54,20 @@
     previewAllExpanded: false,
 
     // Study / Exam workbench
-    mode: 'practice', // 'practice' | 'wrongbook' | 'exam' | 'recite'
+    mode: 'practice',
+    growth: emptyGrowth(),
+    combo: 0,
+    sessionMaxCombo: 0,
+    bossHearts: 3,
+    bossGameOver: false,
+    challengeStartedAt: 0,
+    challengeReport: null,
+    currentGuessed: false,
+    displayedQuestionId: null,
+    paceTimer: null,
+    paceQuestionId: null,
+    paceStartedAt: 0,
+    paceOvertime: false,
     studyTitle: '',
     studyReturnView: 'dashboard',
     studyModeCustomLabel: '',
@@ -143,8 +158,118 @@
     const el = document.createElement('div');
     el.className = `toast ${type === 'error' ? 'is-error' : type === 'success' ? 'is-success' : ''}`;
     el.textContent = msg;
-    $('toast-stack').appendChild(el);
+    $('toast-stack')?.appendChild?.(el);
     setTimeout(() => el.remove(), ms);
+  }
+
+  // ==================== Growth & review schedule ====================
+  function emptyGrowth() {
+    return {
+      daily_log: {}, best_combo: 0, boss_clears: 0, sprints: [], reviews: {},
+      goals: { daily_questions: 20, daily_cleared: 5 }, celebrated_day: '',
+    };
+  }
+
+  function localDateStr(d = new Date()) {
+    const pad = n => String(n).padStart(2, '0');
+    return `${String(d.getFullYear()).padStart(4, '0')}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function addDaysStr(dateStr, days) {
+    const date = new Date(`${dateStr}T12:00:00`);
+    date.setDate(date.getDate() + days);
+    return localDateStr(date);
+  }
+
+  function validDay(day) {
+    if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) || day.startsWith('0000')) return '';
+    const date = new Date(day + 'T00:00:00Z');
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day ? day : '';
+  }
+
+  function normalizeGrowth(raw) {
+    const obj = v => v && typeof v === 'object' && !Array.isArray(v);
+    const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
+    const growth = emptyGrowth();
+    if (!obj(raw)) return growth;
+    growth.best_combo = count(raw.best_combo);
+    growth.boss_clears = count(raw.boss_clears);
+    growth.celebrated_day = validDay(raw.celebrated_day);
+    const questions = raw.goals?.daily_questions;
+    const cleared = count(raw.goals?.daily_cleared);
+    if ([10, 20, 30, 50].includes(questions)) growth.goals.daily_questions = questions;
+    if (cleared >= 1 && cleared <= 100) growth.goals.daily_cleared = cleared;
+    for (const [day, log] of Object.entries(obj(raw.daily_log) ? raw.daily_log : {})) {
+      if (!validDay(day) || !obj(log)) continue;
+      growth.daily_log[day] = {
+        answered: count(log.answered), correct: count(log.correct), wrong_cleared: count(log.wrong_cleared),
+      };
+    }
+    for (const [id, entry] of Object.entries(obj(raw.reviews) ? raw.reviews : {})) {
+      if (!/^[1-9]\d{0,15}$/.test(id) || !count(Number(id)) || !obj(entry)) continue;
+      growth.reviews[id] = {
+        stage: Math.min(4, count(entry.stage)), next_review_at: validDay(entry.next_review_at),
+        blindspot_count: count(entry.blindspot_count),
+      };
+    }
+    if (Array.isArray(raw.sprints)) {
+      growth.sprints = raw.sprints.filter(s => obj(s) && CHALLENGE_MODES.includes(s.mode)).slice(-30).map(s => {
+        const time = s.finished_at;
+        return {
+          id: count(s.id), mode: s.mode, total: count(s.total), correct: count(s.correct),
+          accuracy: Number.isFinite(s.accuracy) && s.accuracy >= 0 && s.accuracy <= 100 ? s.accuracy : 0,
+          elapsed_sec: count(s.elapsed_sec), max_combo: count(s.max_combo),
+          finished_at: typeof time === 'string' && validDay(time.slice(0, 10)) && time[10] === 'T'
+            && Number.isFinite(Date.parse(time)) ? time : '',
+        };
+      });
+    }
+    return growth;
+  }
+
+  function computeStreak(dailyLog, todayStr = localDateStr()) {
+    let day = dailyLog[todayStr]?.answered > 0 ? todayStr : addDaysStr(todayStr, -1);
+    let streak = 0;
+    while (dailyLog[day]?.answered > 0) {
+      streak++;
+      day = addDaysStr(day, -1);
+    }
+    return streak;
+  }
+
+  function computePmpBand(totalAttempts, accuracy) {
+    if (totalAttempts < 10) return { code: '样本积累中', label: '样本积累中', cls: 'is-muted' };
+    if (accuracy < 55) return { code: 'NI', label: 'NI · 需加强', cls: 'is-danger' };
+    if (accuracy < 70) return { code: 'BT', label: 'BT · 接近目标', cls: 'is-warn' };
+    if (accuracy < 83) return { code: 'T', label: 'T · 达到目标', cls: 'is-primary' };
+    return { code: 'AT', label: 'AT · 高于目标', cls: 'is-success' };
+  }
+
+  function computeCareerRank(totalAttempts, accuracy, bestExamAcc) {
+    if (totalAttempts >= 800 && accuracy >= 85 && bestExamAcc >= 80) return '3A 准持证人';
+    if (totalAttempts >= 500 && accuracy >= 78) return '项目集总监';
+    if (totalAttempts >= 250 && accuracy >= 70) return '高级项目经理';
+    if (totalAttempts >= 100 && accuracy >= 60) return '敏捷实践者';
+    if (totalAttempts >= 30) return '项目协调员';
+    return '项目新人';
+  }
+
+  function computeMilestones(growth, totalAttempts, bestExamAcc, streak) {
+    return [
+      { id: 'first10', icon: '✦', label: '初试锋芒', desc: '累计作答 10 题', unlocked: totalAttempts >= 10 },
+      { id: 'combo5', icon: '⚡', label: '五连斩', desc: '连续答对 5 题', unlocked: growth.best_combo >= 5 },
+      { id: 'combo10', icon: '🔥', label: '十连神话', desc: '连续答对 10 题', unlocked: growth.best_combo >= 10 },
+      { id: 'boss1', icon: '🛡️', label: '错题克星', desc: '通过一次 BOSS 战', unlocked: growth.boss_clears >= 1 },
+      { id: 'streak7', icon: '🗓️', label: '七日坚持', desc: '连续练习 7 天', unlocked: streak >= 7 },
+      { id: 'exam80', icon: '🏆', label: '模考大师', desc: '模考正确率达到 80%', unlocked: bestExamAcc >= 80 },
+    ];
+  }
+
+  function getDueReviewIds(growth, validIdsSet, todayStr = localDateStr()) {
+    return Object.entries(growth.reviews)
+      .filter(([id, r]) => r.stage >= 1 && r.stage <= 3 && r.next_review_at && r.next_review_at <= todayStr
+        && (!validIdsSet || validIdsSet.has(Number(id))))
+      .map(([id]) => Number(id));
   }
 
   // ==================== Static Mode Storage (Per-User Isolation) ====================
@@ -256,7 +381,11 @@
 
   function hasStoreData(store) {
     if (!store || typeof store !== 'object') return false;
+    const g = normalizeGrowth(store.growth);
     return (
+      Object.keys(g.daily_log).length > 0 || g.best_combo > 0 || g.boss_clears > 0 ||
+      g.sprints.length > 0 || Object.keys(g.reviews).length > 0 || !!g.celebrated_day ||
+      g.goals.daily_questions !== 20 || g.goals.daily_cleared !== 5 ||
       Object.keys(store.stats || {}).length > 0 ||
       Object.keys(store.meta || {}).length > 0 ||
       (store.exams || []).length > 0 ||
@@ -349,6 +478,7 @@
       free_notes: freeNotes,
       next_free_note_id: nextFreeId,
       checkpoints: normalizeCheckpoints(raw.checkpoints),
+      growth: normalizeGrowth(raw.growth),
       client_updated_at: Number.isFinite(Number(raw.client_updated_at)) ? Number(raw.client_updated_at) : 0,
       reset_id: typeof raw.reset_id === 'string' ? raw.reset_id : '',
     };
@@ -529,6 +659,7 @@
   }
 
   function refreshProgressView(store) {
+    state.growth = normalizeGrowth(store.growth);
     const stale = !hasStoreData(store) ||
       (state.studyCheckpointKey && !store.checkpoints[state.studyCheckpointKey]) ||
       (state.pendingResume && !store.checkpoints[state.pendingResume.key]);
@@ -565,6 +696,7 @@
       free_notes: [],
       next_free_note_id: 1,
       checkpoints: {},
+      growth: emptyGrowth(),
       client_updated_at: 0,
       reset_id: '',
     };
@@ -681,6 +813,15 @@
       };
     }
 
+    if (path === '/api/growth' && (method === 'GET' || method === 'PUT')) {
+      const store = readUserStore();
+      if (method === 'PUT') {
+        store.growth = normalizeGrowth(body.growth || body);
+        writeUserStore(store);
+      }
+      return { growth: store.growth };
+    }
+
     const uid = state.userId;
     const bank = await getStaticBank();
     if (uid !== state.userId) throw new Error('用户已切换');
@@ -745,6 +886,7 @@
     }
 
     if (path === '/api/practice/submit' && method === 'POST') {
+      if (!PRACTICE_MODES.includes(body.mode ?? 'practice')) throw new Error('练习模式无效');
       const qRaw = (bank.questions || []).find((q) => q.id === Number(body.question_id));
       if (!qRaw) throw new Error('题目不存在');
       const sel = Array.from(new Set((body.selected || []).map((s) => String(s).toUpperCase()))).sort();
@@ -979,20 +1121,10 @@
     }
     const parsed = JSON.parse(jsonStr);
     const data = parsed && parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
-    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams && !data.free_notes && !data.checkpoints)) {
+    if (!data || typeof data !== 'object' || (!data.stats && !data.meta && !data.exams && !data.free_notes && !data.checkpoints && !data.growth)) {
       throw new Error('同步数据格式无效');
     }
-    const freeNotes = normalizeFreeNotes(data.free_notes);
-    const maxNoteId = freeNotes.reduce((m, n) => Math.max(m, n.id), 0);
-    return {
-      stats: data.stats && typeof data.stats === 'object' ? data.stats : {},
-      meta: data.meta && typeof data.meta === 'object' ? data.meta : {},
-      exams: normalizeExams(data.exams),
-      next_exam_id: Number.isInteger(data.next_exam_id) && data.next_exam_id > 0 ? data.next_exam_id : 1,
-      free_notes: freeNotes,
-      next_free_note_id: Number.isInteger(data.next_free_note_id) && data.next_free_note_id > maxNoteId ? data.next_free_note_id : maxNoteId + 1,
-      checkpoints: normalizeCheckpoints(data.checkpoints),
-    };
+    return normalizeStorePayload(data);
   }
 
   function renderUsernameCheckHint() {
@@ -1144,7 +1276,107 @@
     openModal('modal-user');
   }
 
+  function getPaceLimitSec() {
+    const value = localStorage.getItem('pmp_pace_sec');
+    return value === '60' || value === '75' ? Number(value) : 0;
+  }
+
+  function setPaceLimitSec(sec) {
+    localStorage.setItem('pmp_pace_sec', ['60', '75'].includes(String(sec)) ? String(sec) : '0');
+  }
+
+  function isSoundHapticsEnabled() {
+    return localStorage.getItem('pmp_sound_haptics') !== '0';
+  }
+
+  function setSoundHapticsEnabled(on) {
+    localStorage.setItem('pmp_sound_haptics', on ? '1' : '0');
+  }
+
+  let audioContext;
+  function playFeedbackSound(kind) {
+    const Audio = window.AudioContext || window.webkitAudioContext;
+    if (typeof Audio !== 'function' || !isSoundHapticsEnabled()) return;
+    try {
+      audioContext ??= new Audio();
+      if (audioContext.state === 'suspended') audioContext.resume()?.catch(() => {});
+      const tones = { correct: [740], wrong: [260, 196], combo: [740, 988], celebrate: [660, 880, 1108] };
+      tones[kind].forEach((hz, i) => {
+        const start = audioContext.currentTime + i * .09;
+        const osc = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        osc.frequency.value = hz;
+        gain.gain.setValueAtTime(.045, start);
+        gain.gain.exponentialRampToValueAtTime(.0001, start + .18);
+        osc.connect(gain);
+        gain.connect(audioContext.destination);
+        osc.start(start);
+        osc.stop(start + .19);
+      });
+    } catch { /* Audio can be blocked by device policy. */ }
+  }
+
+  function triggerHaptic(pattern) {
+    if (!isSoundHapticsEnabled() || typeof navigator === 'undefined') return;
+    try { navigator.vibrate?.(pattern); } catch { /* Optional device feedback. */ }
+  }
+
+  function triggerConfetti() {
+    const layer = $('confetti-layer');
+    if (typeof layer?.appendChild !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) return;
+    const colors = ['#30b0ff', '#34c759', '#ff9f0a', '#ff375f', '#af52de'];
+    for (let i = 0; i < 32; i++) {
+      const piece = document.createElement('span');
+      piece.className = 'confetti-piece';
+      piece.style.cssText = `left:${Math.random() * 100}%;background:${colors[i % colors.length]};animation-delay:${Math.random() * .5}s;--drift:${Math.random() * 140 - 70}px`;
+      layer.appendChild(piece);
+      setTimeout(() => piece.remove?.(), 2200);
+    }
+  }
+
+  function renderCombo() {
+    const pill = $('combo-pill');
+    pill.hidden = !PRACTICE_MODES.includes(state.mode) || state.combo < 2;
+    pill.textContent = `${state.combo} 连击${state.combo >= 5 ? ' 🔥' : ''}`;
+  }
+
+  function stopPaceTimer() {
+    clearInterval(state.paceTimer);
+    state.paceTimer = null;
+    state.paceQuestionId = null;
+    state.paceStartedAt = 0;
+    state.paceOvertime = false;
+    $('pace-bar-wrap').hidden = true;
+  }
+
+  function startPaceTimerForQuestion(q) {
+    if (state.paceQuestionId === q.id) return;
+    stopPaceTimer();
+    const limit = getPaceLimitSec();
+    state.paceQuestionId = q.id;
+    state.paceStartedAt = Date.now();
+    $('pace-bar-wrap').hidden = false;
+    const fill = $('pace-bar-fill');
+    function update() {
+      const left = Math.max(0, limit - (Date.now() - state.paceStartedAt) / 1000);
+      fill.style.width = left ? `${100 * left / limit}%` : '100%';
+      fill.classList.toggle('is-warn', left > 0 && left <= 10);
+      fill.classList.toggle('is-overtime', !left);
+      $('pace-text').textContent = left ? formatDuration(Math.ceil(left)) : '已超时';
+      if (!left) {
+        state.paceOvertime = true;
+        state.combo = 0;
+        renderCombo();
+        clearInterval(state.paceTimer);
+        state.paceTimer = null;
+      }
+    }
+    state.paceTimer = setInterval(update, 250);
+    update();
+  }
+
   function cancelStudyTimers() {
+    stopPaceTimer();
     clearTimeout(state.noteSaveTimer);
     state.noteSaveTimer = null;
     state.noteSavePendingFn = null;
@@ -1152,8 +1384,24 @@
     stopExamTimer();
   }
 
+  function resetChallengeState() {
+    state.submittingPracticeIds = new Set();
+    state.combo = 0;
+    state.sessionMaxCombo = 0;
+    state.bossHearts = 3;
+    state.bossGameOver = false;
+    state.challengeStartedAt = 0;
+    state.challengeReport = null;
+    state.currentGuessed = false;
+    state.displayedQuestionId = null;
+    for (const id of ['challenge-report', 'combo-pill', 'boss-hearts', 'btn-q-guess']) $(id).hidden = true;
+    $('btn-open-sheet').hidden = false;
+    if ($('confetti-layer')) $('confetti-layer').innerHTML = '';
+  }
+
   function clearStudyProgress() {
     cancelStudyTimers();
+    resetChallengeState();
     state.studyCheckpointKey = null;
     state.pendingResume = null;
     closeModal('modal-resume-mode');
@@ -1173,8 +1421,9 @@
   function activateStaticUser(next) {
     if (cloudPushTimer) syncCurrentUser();
     syncSession++;
-    cancelStudyTimers();
+    clearStudyProgress();
     state.userId = next;
+    state.growth = readUserStore(next).growth;
     localStorage.setItem(STATIC_ACTIVE_USER_KEY, next);
     saveKnownUser(next);
     state.cloudStatus = getSavedPin(next) ? 'syncing' : 'off';
@@ -1343,7 +1592,7 @@
     } catch {
       const ta = document.createElement('textarea');
       ta.value = text;
-      document.body.appendChild(ta);
+      document.body?.appendChild?.(ta);
       ta.select();
       document.execCommand('copy');
       ta.remove();
@@ -1450,6 +1699,7 @@
   }
 
   function saveActiveCheckpoint() {
+    if (CHALLENGE_MODES.includes(state.mode)) return;
     if (state.view !== 'study' || !state.studyCheckpointKey || !state.questions.length || state.examReport) return;
     const key = state.studyCheckpointKey;
     const total = state.questions.length;
@@ -1483,7 +1733,7 @@
     }
 
     if (state.mode === 'recite') {
-      if (total <= 1 || (state.currentIndex <= 0 && state.sessionFlagged.size === 0)) return clearCheckpoint(key);
+      if (total <= 1 || state.currentIndex <= 0) return clearCheckpoint(key);
       const map = readCheckpoints();
       map[key] = {
         key,
@@ -1494,7 +1744,6 @@
         currentIndex: state.currentIndex,
         totalCount: total,
         answeredCount: state.currentIndex + 1,
-        sessionFlagged: Array.from(state.sessionFlagged),
         updatedAt: new Date().toISOString(),
       };
       writeCheckpoints(map);
@@ -1511,8 +1760,7 @@
       answeredCount > 0 ||
       state.currentIndex > 0 ||
       hasAnySetValues(state.multiSelections) ||
-      hasAnySetValues(state.eliminated) ||
-      state.sessionFlagged.size > 0;
+      hasAnySetValues(state.eliminated);
     if (!meaningful) return clearCheckpoint(key);
 
     const map = readCheckpoints();
@@ -1528,7 +1776,6 @@
       practiceResults: { ...state.practiceResults },
       multiSelections: serializeSetMap(state.multiSelections),
       eliminated: serializeSetMap(state.eliminated),
-      sessionFlagged: Array.from(state.sessionFlagged),
       updatedAt: new Date().toISOString(),
     };
     writeCheckpoints(map);
@@ -1545,9 +1792,7 @@
     }
     state.multiSelections = deserializeSetMap(cp.multiSelections, validIds);
     state.eliminated = deserializeSetMap(cp.eliminated, validIds);
-    state.sessionFlagged = new Set(
-      Array.isArray(cp.sessionFlagged) ? cp.sessionFlagged.map(Number).filter((id) => validIds.has(id)) : []
-    );
+    state.sessionFlagged = new Set();
 
     let nextIdx = 0;
     if (Array.isArray(cp.questionIds) && cp.questionIds[cp.currentIndex] !== undefined) {
@@ -1604,6 +1849,8 @@
       clearTimeout(examSyncTimer);
       examSyncTimer = null;
       stopExamTimer();
+      stopPaceTimer();
+      resetChallengeState();
       state.sessionFlagged = new Set();
       state.examSession = null;
       state.examDraft = {};
@@ -1675,7 +1922,109 @@
   }
 
   // ==================== Dashboard ====================
+  let dashboardRequest = 0;
+  let growthSave = Promise.resolve();
+
+  async function loadGrowth() {
+    try {
+      if (!IS_STATIC) await growthSave;
+      const data = await api('/api/growth');
+      return normalizeGrowth(data?.growth);
+    } catch {
+      return emptyGrowth();
+    }
+  }
+
+  function saveGrowth() {
+    const growth = state.growth;
+    const put = () => api('/api/growth', { method: 'PUT', body: { growth } }).catch(() => {});
+    // Static writes share the attempt's cloud debounce. Serialize local HTTP snapshots.
+    if (IS_STATIC) return put();
+    growthSave = growthSave.then(put);
+    return growthSave;
+  }
+
+  async function loadAllQuestionsWithStats(papers) {
+    if (IS_STATIC) {
+      const bank = await getStaticBank();
+      const store = readUserStore();
+      return (bank.questions || []).map(q => mergeStaticQuestion(q, store));
+    }
+    const list = papers || (await api('/api/papers')).papers || [];
+    const details = await Promise.all(list.map(p => api(`/api/papers/${p.id}`)));
+    return details.flatMap(p => p.questions || []);
+  }
+
+  function renderBand(id, attempts, accuracy) {
+    const band = computePmpBand(attempts, accuracy);
+    $(id).className = `chip ${band.cls}`;
+    $(id).textContent = band.label;
+  }
+
+  function renderGrowthHub(dash, exams, allQuestions) {
+    const growth = state.growth;
+    const today = localDateStr();
+    const log = growth.daily_log[today] || { answered: 0, correct: 0, wrong_cleared: 0 };
+    const goals = growth.goals;
+    $('growth-hub').hidden = false;
+    function ring(name, radius, value, goal) {
+      const circle = $(`ring-${name}-fg`);
+      const length = 2 * Math.PI * radius;
+      circle.style.strokeDasharray = length;
+      circle.style.strokeDashoffset = length * (1 - Math.min(1, value / goal));
+      $(`ring-${name}-text`).textContent = `${value}/${goal}`;
+    }
+    ring('answered', 52, log.answered, goals.daily_questions);
+    ring('cleared', 38, log.wrong_cleared, goals.daily_cleared);
+    $('ring-percent').textContent = `${Math.min(100, Math.floor(100 * log.answered / goals.daily_questions))}%`;
+    qs('.ring-svg')?.classList.toggle('is-closed', log.answered >= goals.daily_questions);
+
+    const finished = exams.filter(s => s.status === 'submitted').map(s => ({
+      accuracy: Number.isFinite(s.accuracy) ? s.accuracy : pct100(s.correct_count, s.total_questions),
+      finished_at: s.submitted_at,
+    }));
+    const bestExam = finished.reduce((best, s) => Math.max(best, s.accuracy), 0);
+    const streak = computeStreak(growth.daily_log, today);
+    const { total_attempts: attempts = 0, accuracy = 0 } = dash;
+    $('growth-streak').textContent = `${streak} 天`;
+    $('growth-rank').textContent = computeCareerRank(attempts, accuracy, bestExam);
+    renderBand('growth-pmp-band', attempts, accuracy);
+    $('growth-best-combo').textContent = growth.best_combo;
+    const validIds = new Set(allQuestions.map(q => q.id));
+    const due = getDueReviewIds(growth, validIds, today);
+    $('btn-start-due-review').hidden = !due.length;
+    $('due-review-count').textContent = due.length;
+    $('btn-start-boss-quick').disabled = dash.wrongbook_count === 0;
+
+    const sessions = [...finished, ...growth.sprints]
+      .filter(s => typeof s.finished_at === 'string' && Number.isFinite(Date.parse(s.finished_at)))
+      .sort((a, b) => Date.parse(a.finished_at) - Date.parse(b.finished_at)).slice(-10);
+    const points = sessions.map((s, i) => {
+      const x = sessions.length === 1 ? 120 : 6 + 228 * i / (sessions.length - 1);
+      const y = 56 - Math.min(100, Math.max(0, s.accuracy)) / 2;
+      return { x, y, label: `${localDateStr(new Date(s.finished_at))} · ${s.accuracy}%` };
+    });
+    $('growth-trend-chart').innerHTML = points.length ? `
+      <svg class="trend-svg" viewBox="0 0 240 62" role="img" aria-label="正确率趋势，最近一场 ${sessions.at(-1).accuracy}%">
+        <path d="M6 6H234 M6 31H234 M6 56H234" stroke="var(--border)" stroke-dasharray="3 4"/>
+        <polyline points="${points.map(p => `${p.x},${p.y}`).join(' ')}" stroke="currentColor" stroke-linejoin="round" stroke-width="2.5" fill="none"/>
+        ${points.map(p => `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="currentColor"><title>${p.label}</title></circle>`).join('')}
+      </svg>` : '完成模考或速刷后查看趋势';
+    const badges = computeMilestones(growth, attempts, bestExam, streak);
+    $('growth-badge-count').textContent = `${badges.filter(b => b.unlocked).length}/6`;
+    $('growth-badges').innerHTML = badges.map(b => `
+      <span class="badge-chip ${b.unlocked ? 'is-unlocked' : 'is-locked'}" data-badge="${b.id}"
+        title="${b.desc}" aria-label="${b.label}，${b.unlocked ? '已解锁' : '未解锁'}，${b.desc}">${b.icon} ${b.label}</span>`).join('');
+    $('growth-heatmap').innerHTML = Array.from({ length: 30 }, (_, i) => {
+      const day = addDaysStr(today, i - 29);
+      const count = growth.daily_log[day]?.answered || 0;
+      const level = count >= 20 ? 4 : count >= 10 ? 3 : count >= 5 ? 2 : count > 0 ? 1 : 0;
+      return `<span class="heatmap-cell lvl-${level}" title="${day}: ${count} 题"></span>`;
+    }).join('');
+  }
+
   function resetLoggedOutDashboard() {
+    $('growth-hub').hidden = true;
     $('stat-total-q').textContent = '—';
     $('stat-total-papers').textContent = '登录后查看试卷';
     $('stat-practiced').textContent = '—';
@@ -1691,18 +2040,23 @@
   }
 
   async function loadDashboard() {
+    const request = ++dashboardRequest;
     if (IS_STATIC && !state.userId) {
       resetLoggedOutDashboard();
       return;
     }
     try {
-      const [paperRes, examRes] = await Promise.all([
+      const [paperRes, examRes, growth] = await Promise.all([
         api('/api/papers'),
         api('/api/exams').catch(() => ({ sessions: [] })),
+        loadGrowth(),
       ]);
+      if (request !== dashboardRequest) return;
+      state.growth = growth;
+      const exams = examRes.sessions || examRes.exams || [];
       state.papers = paperRes.papers || [];
       state.summary = paperRes.summary || {};
-      state.exams = (examRes.sessions || examRes.exams || []).slice(0, 6);
+      state.exams = exams.slice(0, 6);
 
       const s = state.summary;
       $('stat-total-q').textContent = s.total_questions ?? 0;
@@ -1720,6 +2074,9 @@
       renderPaperGrid();
       renderPaperFilterOptions();
       renderRecentExams();
+      const questions = getDueReviewIds(growth).length
+        ? await loadAllQuestionsWithStats(state.papers).catch(() => []) : [];
+      if (request === dashboardRequest) renderGrowthHub(s, exams, questions);
     } catch (e) {
       toast(`加载总览失败：${e.message}`, 'error');
     }
@@ -1960,7 +2317,7 @@
       state.previewAllExpanded = false;
       renderImportPreview();
       $('import-preview-area').hidden = false;
-      $('import-preview-area').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('import-preview-area')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
       toast(`解析完成：共 ${data.questions?.length || 0} 题`, 'success');
     } catch (e) {
       toast(`解析失败：${e.message}`, 'error', 4200);
@@ -2362,20 +2719,72 @@
     }
   }
 
+  async function startSprint() {
+    const session = syncSession;
+    try {
+      const questions = await loadAllQuestionsWithStats();
+      if (session !== syncSession) return;
+      const due = new Set(getDueReviewIds(state.growth));
+      const selected = new Map();
+      const wrong = questions.filter(q => q.stats?.in_wrongbook)
+        .sort((a, b) => (b.stats.wrong_count || 0) - (a.stats.wrong_count || 0));
+      const leastPracticed = questions.slice()
+        .sort((a, b) => (a.stats?.total_attempts || 0) - (b.stats?.total_attempts || 0));
+      for (const q of [...questions.filter(q => due.has(q.id)), ...wrong, ...leastPracticed]) {
+        selected.set(q.id, q);
+        if (selected.size === 10) break;
+      }
+      startCustomPractice([...selected.values()], '每日 10 题速刷', 'dashboard', { mode: 'sprint' });
+    } catch (e) {
+      toast(`加载速刷题目失败：${e.message}`, 'error');
+    }
+  }
+
+  async function startBossChallenge() {
+    const session = syncSession;
+    try {
+      const { items } = await api('/api/wrongbook?sort=wrong_desc');
+      if (session !== syncSession) return;
+      const wrong = (items || []).filter(q => q.stats?.in_wrongbook)
+        .sort((a, b) => (b.stats.wrong_count || 0) - (a.stats.wrong_count || 0));
+      if (!wrong.length) return toast('当前错题本已清空！');
+      startCustomPractice(wrong, '错题 BOSS 战', 'dashboard', { mode: 'boss' });
+    } catch (e) {
+      toast(`加载错题失败：${e.message}`, 'error');
+    }
+  }
+
+  async function startDueReview() {
+    const session = syncSession;
+    try {
+      const questions = await loadAllQuestionsWithStats();
+      if (session !== syncSession) return;
+      const due = new Set(getDueReviewIds(state.growth, new Set(questions.map(q => q.id))));
+      if (!due.size) return toast('今日暂无待复习题目');
+      startCustomPractice(questions.filter(q => due.has(q.id)), '今日待复习', 'dashboard', { mode: 'review' });
+    } catch (e) {
+      toast(`加载复习题目失败：${e.message}`, 'error');
+    }
+  }
+
   function startCustomPractice(
     questions,
     title = '专项刷题',
     returnView = 'wrongbook',
-    { checkpointKey = null, resumeCheckpoint = null } = {}
+    { checkpointKey = null, resumeCheckpoint = null, mode = 'wrongbook' } = {}
   ) {
     if (!questions.length) {
       toast('没有可练习的题目', 'info');
       return;
     }
-    state.mode = 'wrongbook';
+    state.mode = mode;
     state.studyTitle = title;
     state.studyReturnView = returnView;
-    state.studyModeCustomLabel = '';
+    state.studyModeCustomLabel = {
+      sprint: '速刷模式 · 优先复习到期题与错题',
+      boss: 'BOSS 清剿战 · 答错 3 题挑战结束',
+      review: '间隔复习 · 答对后延长复习间隔',
+    }[mode] || '';
     state.studyCheckpointKey = checkpointKey;
     state.studyPaperId = null;
     state.questions = questions.map((q) => ({ ...q }));
@@ -2500,6 +2909,10 @@
   }
 
   function enterWorkbenchUI() {
+    stopPaceTimer();
+    resetChallengeState();
+    if (state.mode === 'exam') state.practiceResults = {};
+    if (CHALLENGE_MODES.includes(state.mode)) state.challengeStartedAt = Date.now();
     switchView('study');
     $('workbench-grid').hidden = false;
     $('exam-report').hidden = true;
@@ -2605,6 +3018,21 @@
     const isRecite = state.mode === 'recite';
     const result = state.mode !== 'exam' && !isRecite ? state.practiceResults[q.id] : null;
     const showRevealMeta = isRecite || Boolean(result);
+    const canPractice = state.view === 'study' && PRACTICE_MODES.includes(state.mode) && !result && !state.challengeReport;
+    if (state.displayedQuestionId !== q.id) {
+      state.displayedQuestionId = q.id;
+      state.currentGuessed = false;
+      $('question-card').classList.remove('is-shake', 'is-correct-glow');
+    }
+    $('btn-q-guess').hidden = !canPractice;
+    $('btn-q-guess').classList.toggle('is-active', state.currentGuessed);
+    $('btn-q-guess').setAttribute('aria-pressed', String(state.currentGuessed));
+    $('btn-q-wrongbook').classList.toggle('is-emphasis', !!(result?.guessed && result.is_correct));
+    renderCombo();
+    $('boss-hearts').hidden = state.mode !== 'boss';
+    $('boss-hearts').textContent = '❤️'.repeat(state.bossHearts) + '🤍'.repeat(Math.max(0, 3 - state.bossHearts));
+    if (canPractice && getPaceLimitSec() && !state.submittingPracticeIds.has(q.id)) startPaceTimerForQuestion(q);
+    else stopPaceTimer();
 
     const wrongTag = $('q-wrong-tag');
     const showWrongTag = showRevealMeta && (q.stats?.in_wrongbook || q.stats?.wrong_count > 0);
@@ -2701,7 +3129,7 @@
 
       const ansImgBtn = $('btn-show-answer-img');
       ansImgBtn.hidden = !q.answer_image;
-      const wbBtn = $('btn-toggle-wrongbook');
+      const wbBtn = $('btn-q-wrongbook');
       wbBtn.hidden = false;
       wbBtn.textContent = q.stats?.in_wrongbook ? '移出错题本' : '加入错题本';
 
@@ -2715,10 +3143,13 @@
       $('verdict-main').textContent = result.is_correct
         ? `回答正确 · 正确答案：${result.correct_answer.join('、')}`
         : `回答错误 · 你的选择：${result.selected.join('、')} · 正确答案：${result.correct_answer.join('、')}`;
+      if (result.guessed && result.is_correct) $('verdict-main').textContent += ' · 蒙对了！建议加入错题本巩固';
+      if (result.guessed === false && !result.is_correct) $('verdict-main').textContent += ' · ⚠️ 思维盲区';
+      if (result.overtime) $('verdict-main').textContent += ' · 已超时';
 
       const ansImgBtn = $('btn-show-answer-img');
       ansImgBtn.hidden = !q.answer_image;
-      const wbBtn = $('btn-toggle-wrongbook');
+      const wbBtn = $('btn-q-wrongbook');
       wbBtn.hidden = false;
       wbBtn.textContent = q.stats?.in_wrongbook ? '移出错题本' : '加入错题本';
 
@@ -2828,13 +3259,14 @@
             classes.push(q.stats.last_is_correct ? 'is-correct' : 'is-wrong');
           }
         }
-        return `<button class="${classes.join(' ')}" type="button" data-jump-idx="${idx}">${q.q_no}</button>`;
+        const number = CHALLENGE_MODES.includes(state.mode) ? idx + 1 : q.q_no;
+        return `<button class="${classes.join(' ')}" type="button" data-jump-idx="${idx}">${number}</button>`;
       })
       .join('');
   }
 
   async function handleOptionClick(letter) {
-    if (state.mode === 'recite') return;
+    if (state.mode === 'recite' || state.challengeReport) return;
     const q = state.questions[state.currentIndex];
     if (!q) return;
     if (state.eliminated[q.id]?.has(letter) && (state.mode === 'exam' || !state.practiceResults[q.id])) {
@@ -2872,28 +3304,183 @@
     await submitPracticeAnswer(q, [letter]);
   }
 
+  function updateReview(id, correct, guessed, eligible, today) {
+    const reviews = state.growth.reviews;
+    const existing = reviews[id];
+    if (correct && !eligible && !existing) return;
+    const entry = existing || { stage: 0, next_review_at: '', blindspot_count: 0 };
+    if (!correct) {
+      entry.stage = 0;
+      entry.next_review_at = '';
+      if (!guessed) entry.blindspot_count++;
+    } else {
+      entry.stage = Math.min(4, entry.stage + 1);
+      const days = [0, 1, 3, 7, 0][entry.stage];
+      entry.next_review_at = days ? addDaysStr(today, days) : '';
+    }
+    reviews[id] = entry;
+  }
+
+  function answerFeedback(correct) {
+    const combo = correct && state.combo >= 3;
+    playFeedbackSound(combo ? 'combo' : correct ? 'correct' : 'wrong');
+    triggerHaptic(combo ? [20, 35, 20] : correct ? 15 : [35, 45, 35]);
+    const card = $('question-card');
+    const animation = correct ? 'is-correct-glow' : 'is-shake';
+    card.classList.add(animation);
+    setTimeout(() => card.classList.remove(animation), 550);
+    if (state.combo >= 2) {
+      $('combo-pill').classList.add('is-combo-pop');
+      setTimeout(() => $('combo-pill').classList.remove('is-combo-pop'), 330);
+    }
+  }
+
+  function finishChallengeIfReady(correct) {
+    const { mode, growth } = state;
+    if (!CHALLENGE_MODES.includes(mode)) return null;
+    if (mode === 'boss' && !correct) {
+      state.bossHearts = Math.max(0, state.bossHearts - 1);
+      state.bossGameOver = state.bossHearts === 0;
+    }
+    if (!state.bossGameOver && Object.keys(state.practiceResults).length < state.questions.length) return null;
+    const items = state.questions.filter(q => state.practiceResults[q.id])
+      .map(question => ({ question, ...state.practiceResults[question.id] }));
+    const answeredCount = items.length;
+    const correctCount = items.filter(it => it.is_correct).length;
+    const elapsedSec = Math.max(0, Math.floor((Date.now() - state.challengeStartedAt) / 1000));
+    const maxCombo = state.sessionMaxCombo;
+    if (mode === 'boss') {
+      if (!state.bossGameOver) growth.boss_clears++;
+    } else {
+      growth.sprints.push({
+        id: (growth.sprints.at(-1)?.id || 0) + 1, mode, total: answeredCount, correct: correctCount,
+        accuracy: pct100(correctCount, answeredCount), elapsed_sec: elapsedSec, max_combo: maxCombo,
+        finished_at: new Date().toISOString(),
+      });
+      growth.sprints = growth.sprints.slice(-30);
+    }
+    return {
+      mode, victory: !state.bossGameOver, answeredCount, correctCount, wrongCount: answeredCount - correctCount,
+      elapsedSec, maxCombo, heartsLeft: state.bossHearts, items,
+    };
+  }
+
+  function showChallengeReport(report) {
+    const { mode, victory, answeredCount, correctCount, wrongCount, elapsedSec, maxCombo, heartsLeft, items } = report;
+    state.challengeReport = report;
+    stopPaceTimer();
+    closeSheetDrawer();
+    $('workbench-grid').hidden = true;
+    $('btn-open-sheet').hidden = true;
+    $('exam-report').hidden = true;
+    $('challenge-report').hidden = false;
+    const boss = mode === 'boss';
+    const accuracy = pct100(correctCount, answeredCount);
+    const badge = $('challenge-report-badge');
+    badge.className = `chip ${victory ? 'is-success' : 'is-danger'}`;
+    badge.textContent = boss ? (victory ? '战斗胜利' : '挑战失败') : (mode === 'review' ? '间隔复习' : '每日速刷');
+    $('challenge-report-title').textContent = boss
+      ? (victory ? 'BOSS 清剿成功！' : '生命值耗尽，挑战结束')
+      : (mode === 'review' ? '今日复习完成' : '速刷完成');
+    $('challenge-report-subtitle').textContent = `已答 ${answeredCount} / ${state.questions.length} 题`
+      + (boss ? ` · 剩余 ${heartsLeft} 颗心` : ' · 查看下方逐题复盘');
+    $('challenge-report-accuracy').textContent = `${Math.round(accuracy)}%`;
+    $('challenge-report-correct').textContent = correctCount;
+    $('challenge-report-wrong').textContent = wrongCount;
+    $('challenge-report-combo').textContent = maxCombo;
+    $('challenge-report-time').textContent = formatDuration(elapsedSec);
+    renderBand('challenge-report-band', answeredCount, accuracy);
+    $('challenge-report-items').innerHTML = items.map(it => {
+      const q = it.question;
+      const note = it.guessed ? ' · 拿不准' : it.is_correct ? '' : ' · 思维盲区';
+      const explanation = q.official_explanation || q.ai_explanation;
+      return `<div class="report-item"><div class="report-item-main">
+        <div class="report-item-head">
+          <strong>第 ${escapeHtml(q.q_no)} 题</strong>
+          <span class="chip ${it.is_correct ? 'is-success' : 'is-danger'}">${it.is_correct ? '答对' : '答错'}${note}${it.overtime ? ' · 已超时' : ''}</span>
+          <span class="muted-text">你的答案：${escapeHtml(it.selected.join('、'))} · 正确答案：${escapeHtml(it.correct_answer.join('、'))}</span>
+        </div>
+        <div class="report-item-stem">${escapeHtml(q.stem)}</div>
+        ${explanation ? `<details><summary>查看解析</summary>${renderMarkdown(explanation)}</details>` : ''}
+      </div></div>`;
+    }).join('');
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }
+
   async function submitPracticeAnswer(q, selected) {
-    if (state.practiceResults[q.id] || state.submittingPracticeIds.has(q.id)) return;
-    state.submittingPracticeIds.add(q.id);
+    if (state.challengeReport || state.practiceResults[q.id] || state.submittingPracticeIds.has(q.id)) return;
+    const results = state.practiceResults;
+    const submitting = state.submittingPracticeIds;
+    const wasInWrongbook = !!q.stats?.in_wrongbook;
+    const hadWrongHistory = (q.stats?.wrong_count || 0) > 0;
+    const wasGuessed = !!state.currentGuessed;
+    const wasOvertime = state.paceOvertime || (state.paceQuestionId === q.id
+      && Date.now() - state.paceStartedAt >= getPaceLimitSec() * 1000);
+    stopPaceTimer();
+    submitting.add(q.id);
     try {
       const res = await api('/api/practice/submit', {
         method: 'POST',
         body: { question_id: q.id, selected, mode: state.mode },
       });
-      state.practiceResults[q.id] = {
+      if (results !== state.practiceResults || state.challengeReport) return;
+      results[q.id] = {
         selected: res.selected,
         is_correct: res.is_correct,
         correct_answer: res.correct_answer,
+        guessed: wasGuessed,
+        overtime: wasOvertime,
       };
-      // Update question stats in-place
       Object.assign(q, res.question);
+      state.growth = normalizeGrowth(state.growth);
+      const growth = state.growth;
+      const active = state.view === 'study' && submitting === state.submittingPracticeIds;
+      if (active && res.is_correct && !wasOvertime) {
+        state.combo++;
+        state.sessionMaxCombo = Math.max(state.sessionMaxCombo, state.combo);
+        growth.best_combo = Math.max(growth.best_combo, state.combo);
+      } else {
+        state.combo = 0;
+      }
+      const today = localDateStr();
+      const log = growth.daily_log[today] ??= { answered: 0, correct: 0, wrong_cleared: 0 };
+      const reviewing = ['review', 'boss', 'wrongbook'].includes(state.mode);
+      log.answered++;
+      if (res.is_correct) {
+        log.correct++;
+        if ((wasInWrongbook && !res.question?.stats?.in_wrongbook) || reviewing) log.wrong_cleared++;
+      }
+      updateReview(String(q.id), res.is_correct, wasGuessed, wasInWrongbook || hadWrongHistory || reviewing, today);
+      if (!active) {
+        await saveGrowth();
+        if (state.view === 'dashboard') loadDashboard();
+        return;
+      }
+      if (state.questions[state.currentIndex] === q) {
+        state.currentGuessed = false;
+        answerFeedback(res.is_correct);
+      }
+      const report = finishChallengeIfReady(res.is_correct);
+      const closedRing = log.answered >= growth.goals.daily_questions && growth.celebrated_day !== today;
+      if (closedRing) {
+        growth.celebrated_day = today;
+        toast('今日备考圆环已闭合！继续保持', 'success');
+      }
+      if (closedRing || (report?.mode === 'boss' && report.victory)) {
+        triggerConfetti();
+        playFeedbackSound('celebrate');
+      }
       saveActiveCheckpoint();
+      const saved = saveGrowth();
       renderCurrentQuestion();
       renderAnswerSheet();
+      if (report) showChallengeReport(report);
+      await saved;
     } catch (e) {
       toast(`提交失败：${e.message}`, 'error');
     } finally {
-      state.submittingPracticeIds.delete(q.id);
+      submitting.delete(q.id);
+      if (!results[q.id] && state.view === 'study' && state.questions[state.currentIndex] === q) renderCurrentQuestion();
     }
   }
 
@@ -3001,7 +3588,7 @@
 
   async function toggleQuestionStar() {
     const q = state.questions[state.currentIndex];
-    if (!q) return;
+    if (!q || state.mode === 'exam') return;
     if (state.mode !== 'recite' && !state.practiceResults[q.id]) return;
     flushPendingNoteSave();
     try {
@@ -3105,6 +3692,8 @@
       const correct = items.filter((i) => i.is_correct).length;
       state.studyTitle = res.paper?.title || `套卷 #${s.paper_id}`;
       state.studyPaperId = s.paper_id;
+      state.studyModeCustomLabel = '';
+      state.studyReturnView = 'dashboard';
       switchView('study');
       showExamReport({
         session: s,
@@ -3136,6 +3725,7 @@
     const pct = Math.round(sum.accuracy ?? 0);
     $('report-title').textContent = `${state.studyTitle} · 模考报告`;
     $('report-accuracy').textContent = `${pct}%`;
+    renderBand('report-pmp-band', sum.total_questions, sum.accuracy);
     $('report-correct').textContent = sum.correct_count;
     $('report-wrong').textContent = sum.wrong_count;
     $('report-unanswered').textContent = sum.unanswered_count;
@@ -3805,16 +4395,35 @@
     });
 
     // Settings modal
-    $('btn-settings').addEventListener('click', () => {
+    function openSettings() {
       renderBuildVersion();
       loadHealth();
+      $('settings-study-block').hidden = false;
       $('setting-default-ai').value = getDefaultAiPresetKey();
+      $('setting-daily-goal').value = String(state.growth.goals.daily_questions);
+      $('setting-pace-sec').value = String(getPaceLimitSec());
+      $('setting-sound-haptics').checked = isSoundHapticsEnabled();
       openModal('modal-settings');
+    }
+    $('btn-settings').addEventListener('click', openSettings);
+    $('setting-daily-goal').addEventListener('change', async () => {
+      const goal = Number($('setting-daily-goal').value);
+      if (![10, 20, 30, 50].includes(goal)) return;
+      state.growth.goals.daily_questions = goal;
+      await saveGrowth();
+      if (state.view === 'dashboard') await loadDashboard();
+    });
+    $('setting-pace-sec').addEventListener('change', () => {
+      setPaceLimitSec($('setting-pace-sec').value);
+      stopPaceTimer();
+      if (state.view === 'study' && !state.examReport && !state.challengeReport) renderCurrentQuestion();
+    });
+    $('setting-sound-haptics').addEventListener('change', () => {
+      setSoundHapticsEnabled($('setting-sound-haptics').checked);
     });
     $('ai-status-pill').addEventListener('click', () => {
       if (IS_STATIC) return openUserModal();
-      loadHealth();
-      openModal('modal-settings');
+      openSettings();
     });
     $('btn-user-profile').addEventListener('click', () => openUserModal());
     $('btn-switch-user').addEventListener('click', () => switchStaticUser($('user-id-input').value));
@@ -3891,6 +4500,7 @@
       pendingUrlUser = '';
       state.userId = '';
       state.papers = [];
+      state.growth = emptyGrowth();
       state.summary = null;
       state.exams = [];
       state.wbItems = [];
@@ -4126,6 +4736,22 @@
     $('btn-commit-import').addEventListener('click', commitImport);
 
     // Study workbench
+    $('btn-start-sprint').addEventListener('click', startSprint);
+    $('btn-start-due-review').addEventListener('click', startDueReview);
+    $('btn-start-boss-quick').addEventListener('click', startBossChallenge);
+    $('btn-wb-boss').addEventListener('click', startBossChallenge);
+    $('btn-challenge-back').addEventListener('click', () => switchView('dashboard'));
+    $('btn-challenge-retry').addEventListener('click', () => {
+      if (state.mode === 'boss') return startBossChallenge();
+      if (state.mode === 'review') return startCustomPractice(state.questions, '今日待复习', 'dashboard', { mode: 'review' });
+      return startSprint();
+    });
+    $('btn-q-guess').addEventListener('click', () => {
+      if ($('btn-q-guess').hidden) return;
+      state.currentGuessed = !state.currentGuessed;
+      $('btn-q-guess').classList.toggle('is-active', state.currentGuessed);
+      $('btn-q-guess').setAttribute('aria-pressed', String(state.currentGuessed));
+    });
     $('btn-exit-study').addEventListener('click', () => {
       flushPendingNoteSave();
       switchView(state.studyReturnView || 'dashboard');
@@ -4138,7 +4764,7 @@
       const q = state.questions[state.currentIndex];
       if (q) openEditQuestionModal(q);
     });
-    $('btn-toggle-wrongbook').addEventListener('click', toggleWrongbookStatus);
+    $('btn-q-wrongbook').addEventListener('click', toggleWrongbookStatus);
     $('btn-show-answer-img').addEventListener('click', () => {
       const q = state.questions[state.currentIndex];
       if (q?.answer_image) openLightbox(q.answer_image);
@@ -4502,7 +5128,7 @@
     // Keyboard shortcuts in study mode
     document.addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (state.view !== 'study' || !$('exam-report').hidden) return;
+      if (state.view !== 'study' || !$('exam-report').hidden || state.challengeReport) return;
       const tag = document.activeElement?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (qsa('.modal-backdrop').some((m) => !m.hidden) || !$('lightbox').hidden) {

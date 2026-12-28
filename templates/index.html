@@ -17,7 +17,7 @@
     (function () {
       try {
         var t = localStorage.getItem('pmp_theme');
-        if (t === 'dark' || (!t && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+        if (t === 'dark' || (!t && window.matchMedia?.('(prefers-color-scheme: dark)')?.matches)) {
           document.documentElement.setAttribute('data-theme', 'dark');
         }
       } catch (e) {}
@@ -117,6 +117,55 @@
             <span class="stat-meta" id="stat-starred">收藏 0 题 · 点击复习</span>
           </div>
         </div>
+
+        <section class="growth-hub" id="growth-hub" aria-label="备考进度" hidden>
+          <div class="growth-grid">
+            <div class="rings-wrap">
+              <svg class="ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+                <g transform="rotate(-90 60 60)" fill="none" stroke-width="11">
+                  <circle cx="60" cy="60" r="52" stroke="var(--primary-soft)"/>
+                  <circle cx="60" cy="60" r="38" stroke="var(--success-soft)"/>
+                  <circle id="ring-answered-fg" cx="60" cy="60" r="52" stroke="var(--ring-blue)"/>
+                  <circle id="ring-cleared-fg" cx="60" cy="60" r="38" stroke="var(--ring-green)"/>
+                </g>
+                <text id="ring-percent" x="60" y="66" text-anchor="middle">0%</text>
+                <path d="M48 60l8 8 16-17" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <div class="ring-legend">
+                <h2>今日目标</h2>
+                <span>答题 <strong id="ring-answered-text">0/20</strong></span>
+                <span>巩固 <strong id="ring-cleared-text">0/5</strong></span>
+              </div>
+            </div>
+            <div class="growth-main">
+              <div class="growth-metrics">
+                <div>连续练习<strong id="growth-streak">0 天</strong></div>
+                <div>职业等级<strong id="growth-rank">项目新人</strong></div>
+                <div>PMP 备考水平<strong id="growth-pmp-band" class="chip">样本积累中</strong></div>
+                <div>最高连击<strong id="growth-best-combo">0</strong></div>
+              </div>
+              <div class="growth-quick-actions">
+                <button class="btn btn-primary" id="btn-start-sprint" type="button">每日 10 题速刷</button>
+                <button class="btn btn-secondary" id="btn-start-due-review" type="button" hidden>今日待复习 <span id="due-review-count">0</span></button>
+                <button class="btn btn-secondary" id="btn-start-boss-quick" type="button">错题 BOSS 战</button>
+              </div>
+            </div>
+          </div>
+          <div class="growth-panels">
+            <div class="growth-panel">
+              <h3>正确率趋势 <span>最近 10 场</span></h3>
+              <div id="growth-trend-chart"></div>
+            </div>
+            <div class="growth-panel">
+              <h3>里程碑 <span id="growth-badge-count"></span></h3>
+              <div class="badge-strip" id="growth-badges"></div>
+            </div>
+            <div class="growth-panel">
+              <h3>练习足迹 <span>近 30 天</span></h3>
+              <div class="heatmap-grid" id="growth-heatmap"></div>
+            </div>
+          </div>
+        </section>
 
         <div class="section-header">
           <h2 class="section-title">套卷题库</h2>
@@ -300,6 +349,8 @@
           </div>
 
           <div class="study-toolbar-right">
+            <span class="boss-hearts" id="boss-hearts" hidden></span>
+            <span class="combo-pill" id="combo-pill" hidden></span>
             <div class="exam-timer" id="exam-timer" hidden>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
               <span id="exam-timer-text">00:00</span>
@@ -311,6 +362,10 @@
           </div>
         </div>
 
+        <div class="pace-bar-wrap" id="pace-bar-wrap" hidden>
+          <div class="pace-track"><div class="pace-bar-fill" id="pace-bar-fill"></div></div>
+          <span id="pace-text"></span>
+        </div>
         <div class="study-progress-track">
           <div class="study-progress-fill" id="study-progress-fill"></div>
         </div>
@@ -326,12 +381,13 @@
                   <span class="status-tag" id="q-wrong-tag" hidden>错题</span>
                   <span class="page-tag" id="q-page-tag" hidden></span>
                 </div>
-                <div class="q-tools">
+                <div class="q-tools question-meta-actions">
+                  <button class="btn-meta-chip btn-guess-chip" id="btn-q-guess" type="button" aria-pressed="false" hidden>🤔 拿不准</button>
                   <button class="tool-btn" id="btn-q-flag" type="button" title="标记存疑 (F)">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>
                     <span>标疑</span>
                   </button>
-                  <button class="tool-btn" id="btn-q-star" type="button" title="收藏本题 (S)">
+                  <button class="tool-btn" id="btn-q-star" type="button" title="收藏本题 (S)" hidden>
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
                     <span>收藏</span>
                   </button>
@@ -357,7 +413,7 @@
                 <div class="verdict-main" id="verdict-main"></div>
                 <div class="verdict-actions">
                   <button class="btn btn-ghost btn-sm" id="btn-show-answer-img" type="button" hidden>查看答案原图</button>
-                  <button class="btn btn-ghost btn-sm" id="btn-toggle-wrongbook" type="button" hidden>移出错题本</button>
+                  <button class="btn btn-ghost btn-sm" id="btn-q-wrongbook" type="button" hidden>移出错题本</button>
                 </div>
               </div>
 
@@ -472,6 +528,34 @@
         </div>
         <div class="sheet-backdrop" id="sheet-backdrop" hidden></div>
 
+        <div class="exam-report" id="challenge-report" hidden>
+          <div class="card report-hero">
+            <div class="challenge-score">
+              <span class="chip" id="challenge-report-badge"></span>
+              <strong id="challenge-report-accuracy"></strong>
+              <span class="chip" id="challenge-report-band"></span>
+            </div>
+            <div class="report-details">
+              <h2 class="report-title" id="challenge-report-title"></h2>
+              <p class="muted-text" id="challenge-report-subtitle"></p>
+              <div class="report-stats-row">
+                <div><span class="muted-text">答对</span><strong class="text-success" id="challenge-report-correct"></strong></div>
+                <div><span class="muted-text">答错</span><strong class="text-danger" id="challenge-report-wrong"></strong></div>
+                <div><span class="muted-text">最高连击</span><strong id="challenge-report-combo"></strong></div>
+                <div><span class="muted-text">用时</span><strong id="challenge-report-time"></strong></div>
+              </div>
+              <div class="report-actions">
+                <button class="btn btn-primary" id="btn-challenge-retry" type="button">再来一次</button>
+                <button class="btn btn-secondary" id="btn-challenge-back" type="button">返回总览</button>
+              </div>
+            </div>
+          </div>
+          <div class="card report-list-card">
+            <h3 class="card-title">逐题复盘</h3>
+            <div class="report-items" id="challenge-report-items"></div>
+          </div>
+        </div>
+
         <!-- Exam Report View (shown inside Study view after exam submission) -->
         <div class="exam-report" id="exam-report" hidden>
           <div class="card report-hero">
@@ -487,6 +571,7 @@
             </div>
             <div class="report-details">
               <h2 class="report-title" id="report-title">模考完成</h2>
+              <span class="chip" id="report-pmp-band"></span>
               <div class="report-stats-row">
                 <div><span class="muted-text">答对</span><strong class="text-success" id="report-correct">0</strong></div>
                 <div><span class="muted-text">答错</span><strong class="text-danger" id="report-wrong">0</strong></div>
@@ -522,7 +607,10 @@
           <div>
             <h1 class="page-title">错题本与收藏</h1>
           </div>
-          <button class="btn btn-primary" id="btn-practice-filtered" type="button">开始专项刷题</button>
+          <div class="hero-actions">
+            <button class="btn btn-secondary" id="btn-wb-boss" type="button">BOSS 清剿战</button>
+            <button class="btn btn-primary" id="btn-practice-filtered" type="button">开始专项刷题</button>
+          </div>
         </div>
 
         <div class="card filter-card">
@@ -658,6 +746,27 @@
         </button>
       </div>
       <div class="modal-body">
+        <div class="setting-block" id="settings-study-block">
+          <strong>练习偏好</strong>
+          <label class="setting-label-row">每日答题目标
+            <select class="input" id="setting-daily-goal">
+              <option value="10">10 题</option>
+              <option value="20" selected>20 题</option>
+              <option value="30">30 题</option>
+              <option value="50">50 题</option>
+            </select>
+          </label>
+          <label class="setting-label-row">单题限时（本机）
+            <select class="input" id="setting-pace-sec">
+              <option value="0">关闭</option>
+              <option value="60">60秒/题</option>
+              <option value="75">75秒/题</option>
+            </select>
+          </label>
+          <label class="setting-label-row">音效与振动（本机）
+            <input type="checkbox" id="setting-sound-haptics" checked>
+          </label>
+        </div>
         <div class="setting-block" id="settings-lan-block">
           <div class="setting-label-row">
             <strong>手机 / 平板局域网同刷</strong>
@@ -1006,6 +1115,7 @@
   </div>
 
   <!-- Toast Stack -->
+  <div class="confetti-layer" id="confetti-layer" aria-hidden="true"></div>
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
 
   <script src="/static/app.js"></script>

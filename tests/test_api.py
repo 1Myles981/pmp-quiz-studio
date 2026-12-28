@@ -212,6 +212,60 @@ def test_question_patch_and_images(client, paper, files):
     assert client.post(url + "/image", data={"image": (BytesIO(b"bad"), "x.png")}).status_code == 400
 
 
+def test_growth_defaults_and_round_trip(client):
+    empty = {
+        "daily_log": {}, "best_combo": 0, "boss_clears": 0, "sprints": [], "reviews": {},
+        "goals": {"daily_questions": 20, "daily_cleared": 5}, "celebrated_day": "",
+    }
+    assert client.get("/api/growth").json == {"growth": empty}
+    growth = {
+        "daily_log": {"2028-02-29": {"answered": 30, "correct": 23, "wrong_cleared": 3}},
+        "best_combo": 5, "boss_clears": 1,
+        "sprints": [{"id": 1, "mode": "review", "total": 3, "correct": 2, "accuracy": 66.67,
+                     "elapsed_sec": 61, "max_combo": 2, "finished_at": "2028-02-29T10:00:00.000Z"}],
+        "reviews": {"12": {"stage": 2, "next_review_at": "2028-03-03", "blindspot_count": 1}},
+        "goals": {"daily_questions": 30, "daily_cleared": 7}, "celebrated_day": "2028-02-29",
+    }
+    assert client.put("/api/growth", json=growth).json == {"growth": growth}
+    assert client.get("/api/growth").json == {"growth": growth}
+    growth["best_combo"] = 8
+    assert client.put("/api/growth", json={"growth": growth}).json == {"growth": growth}
+    for invalid in ([], 5, "bad", {"growth": None}, {"growth": []}):
+        assert client.put("/api/growth", json=invalid).status_code == 400
+    assert client.get("/api/growth").json == {"growth": growth}
+
+
+def test_growth_normalization(client):
+    raw = {
+        "daily_log": {"2026-02-29": {}, "2026-12-1": {}, "2026-01-01": [],
+                      "2026-12-28": {"answered": -2, "correct": True, "wrong_cleared": 3}},
+        "best_combo": -1, "boss_clears": "bad", "celebrated_day": "2026-04-31",
+        "sprints": [{"id": i, "mode": "sprint", "accuracy": 150} for i in range(32)]
+                   + [None, {"mode": "invalid"}],
+        "reviews": {"abc": {}, "-1": {}, "8": [], "12": {"stage": 8, "next_review_at": "bad",
+                                                         "blindspot_count": -1}},
+        "goals": {"daily_questions": 15, "daily_cleared": 101}, "pmp_pace_sec": 60,
+    }
+    result = client.put("/api/growth", json={"growth": raw}).json["growth"]
+    assert result == client.get("/api/growth").json["growth"]
+    assert result["daily_log"] == {"2026-12-28": {"answered": 0, "correct": 0, "wrong_cleared": 3}}
+    assert result["best_combo"] == result["boss_clears"] == 0
+    assert result["celebrated_day"] == "" and "pmp_pace_sec" not in result
+    assert result["goals"] == {"daily_questions": 20, "daily_cleared": 5}
+    assert result["reviews"] == {"12": {"stage": 4, "next_review_at": "", "blindspot_count": 0}}
+    assert [item["id"] for item in result["sprints"]] == list(range(2, 32))
+    assert result["sprints"][0]["accuracy"] == 0
+
+
+def test_challenge_practice_modes(app, client, paper):
+    modes = ["sprint", "boss", "review"]
+    for mode in modes:
+        result = client.post("/api/practice/submit", json={"question_id": 2, "mode": mode, "selected": ["B"]})
+        assert result.status_code == 200 and result.json["is_correct"]
+    with app.app_context(), db.connection() as conn:
+        assert [row["mode"] for row in conn.execute("SELECT mode FROM attempts ORDER BY id")] == modes
+
+
 def test_practice_and_mastery(client, paper):
     def submit(letters, mode="practice"):
         return client.post("/api/practice/submit", json={"question_id": 1, "mode": mode, "selected": letters}).json

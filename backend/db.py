@@ -8,6 +8,11 @@ from flask import abort, current_app
 
 
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS app_kv (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS papers (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     title TEXT NOT NULL,
@@ -112,6 +117,25 @@ def init_db():
     with connection() as conn:
         conn.execute("PRAGMA journal_mode = WAL")
         conn.executescript(_SCHEMA)
+
+
+def get_kv(key, default=None):
+    with connection() as conn:
+        row = conn.execute("SELECT value_json FROM app_kv WHERE key=?", (key,)).fetchone()
+    if row is None:
+        return default
+    try:
+        return json.loads(row["value_json"])
+    except json.JSONDecodeError:
+        return default
+
+
+def set_kv(key, value):
+    with connection(write=True) as conn:
+        conn.execute("""
+            INSERT INTO app_kv(key, value_json, updated_at) VALUES (?, ?, ?)
+            ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+        """, (key, encode(value), now()))
 
 
 def _decode(row):

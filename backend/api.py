@@ -1,5 +1,6 @@
 import re
 import shutil
+from datetime import date, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -304,6 +305,98 @@ def commit():
     return {"ok": True, "paper": paper, "question_count": paper["question_count"]}
 
 
+def _growth_date(value):
+    if not isinstance(value, str) or len(value) != 10:
+        return ""
+    try:
+        return value if date.fromisoformat(value).isoformat() == value else ""
+    except ValueError:
+        return ""
+
+
+def _growth_timestamp(value):
+    if not isinstance(value, str) or not _growth_date(value[:10]) or value[10:11] != "T":
+        return ""
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return value
+
+
+def _normalize_growth(raw):
+    def obj(value):
+        return value if isinstance(value, dict) else {}
+
+    def count(value):
+        # Keep counts exactly representable by the browser's Number type.
+        if type(value) in (int, float) and 0 <= value < 2**53 and int(value) == value:
+            return int(value)
+        return 0
+
+    raw = obj(raw)
+    goals = obj(raw.get("goals"))
+    questions = count(goals.get("daily_questions"))
+    cleared = count(goals.get("daily_cleared"))
+    daily_log = {
+        day: {key: count(log.get(key)) for key in ("answered", "correct", "wrong_cleared")}
+        for day, log in obj(raw.get("daily_log")).items()
+        if _growth_date(day) and isinstance(log, dict)
+    }
+    reviews = {}
+    for key, entry in obj(raw.get("reviews")).items():
+        if not isinstance(key, str) or not re.fullmatch(r"[1-9][0-9]{0,15}", key) or not count(int(key)):
+            continue
+        if isinstance(entry, dict):
+            reviews[key] = {
+                "stage": min(4, count(entry.get("stage"))),
+                "next_review_at": _growth_date(entry.get("next_review_at")),
+                "blindspot_count": count(entry.get("blindspot_count")),
+            }
+
+    sprints = []
+    history = raw.get("sprints")
+    for item in reversed(history) if isinstance(history, list) else []:
+        if not isinstance(item, dict) or item.get("mode") not in ("sprint", "boss", "review"):
+            continue
+        session = {key: count(item.get(key)) for key in ("id", "total", "correct", "elapsed_sec", "max_combo")}
+        accuracy = item.get("accuracy")
+        session["mode"] = item["mode"]
+        session["finished_at"] = _growth_timestamp(item.get("finished_at"))
+        session["accuracy"] = accuracy if type(accuracy) in (int, float) and 0 <= accuracy <= 100 else 0
+        sprints.append(session)
+        if len(sprints) == 30:
+            break
+
+    return {
+        "daily_log": daily_log,
+        "best_combo": count(raw.get("best_combo")),
+        "boss_clears": count(raw.get("boss_clears")),
+        "sprints": sprints[::-1],
+        "reviews": reviews,
+        "goals": {
+            "daily_questions": questions if questions in (10, 20, 30, 50) else 20,
+            "daily_cleared": cleared if 1 <= cleared <= 100 else 5,
+        },
+        "celebrated_day": _growth_date(raw.get("celebrated_day")),
+    }
+
+
+@api.get("/growth")
+def growth():
+    return {"growth": _normalize_growth(db.get_kv("growth"))}
+
+
+@api.put("/growth")
+def save_growth():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not isinstance(data.get("growth", data), dict):
+        abort(400, "请提供成长记录对象")
+    normalized = _normalize_growth(data.get("growth", data))
+    db.set_kv("growth", normalized)
+    return {"growth": normalized}
+
+
 @api.get("/papers")
 def papers():
     with db.connection() as conn:
@@ -384,7 +477,7 @@ def practice():
     question_id = _number(data.get("question_id"))
     selected = _letters(data.get("selected"))
     mode = data.get("mode", "practice")
-    if mode not in ("practice", "wrongbook"):
+    if mode not in ("practice", "wrongbook", "sprint", "boss", "review"):
         abort(400, "练习模式无效")
     session_id = _number(data["session_id"]) if data.get("session_id") is not None else None
     with db.connection(write=True) as conn:
